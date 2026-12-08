@@ -5,7 +5,7 @@ Compile any python into a nested lambda that can be on a single line.
 
 ## Features
 
-- Scopes via namespaces
+- Scopes via list element mutation
 - Local vars via `:=` operator
 - Loops via comprehensions
 - Functions via `f := lambda:` statements
