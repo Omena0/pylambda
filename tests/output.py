@@ -47,3 +47,6 @@ assert "    client := server.accept()[0]," in reference_output
 empty_class = Compiler("empty_class.py").compile("class Holder:\n    pass\n")
 assert "(__pl_namespace_1,)" in empty_class
 assert "compiler.runtime" not in empty_class
+
+reference = Path("out.py").read_text(encoding="utf-8")
+assert Compiler("out.py").compile(reference) == reference
