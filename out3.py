@@ -37,7 +37,7 @@
     os := __import__('os'),
     log := {},
     For(os.listdir('pocs'))(lambda file: (
-            ((Continue(),) if not file.endswith('.py') else ()),
+            (Continue() if not file.endswith('.py') else None),
             path := os.path.join('pocs', file),
             src := open(path).read().split('\n', 1)[1],
             env := globals().copy(),
