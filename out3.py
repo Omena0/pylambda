@@ -56,8 +56,8 @@
                 print('Failed.'),
                 print(f'output={output!r}'),
                 print(f'expect={expect!r}'),
-            ) if not passes else ()),
+            ) if not passes else None),
             log.__setitem__(file, passes),
         )),
-    ((print('All tests pass'),) if all(log) else ()),
+    (print('All tests pass') if all(log) else None),
 )
