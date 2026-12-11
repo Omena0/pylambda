@@ -50,6 +50,8 @@ assert "compiler.runtime" not in empty_class
 
 reference = Path("out.py").read_text(encoding="utf-8")
 assert Compiler("out.py").compile(reference) == reference
+assert Path("out4.py").read_text(encoding="utf-8") == reference
+assert "exec(compiled, env, env)" in Path("tests.py").read_text(encoding="utf-8")
 
 poc_runner = Compiler("poc_tests.py").compile(
     Path("poc_tests.py").read_text(encoding="utf-8")
