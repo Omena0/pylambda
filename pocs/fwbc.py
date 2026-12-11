@@ -19,12 +19,12 @@
                 )[1])(lambda: fn(item))(),
                 not state[0]
             )[1],
-            iter(lambda: next(it) if not state[0] else stop, stop)
+            iter(lambda: stop if state[0] else next(it), stop)
         ))
     ),
 
     While := lambda condition: lambda fn: For(iter(lambda: None, 1))(
-        lambda _: Break() if not condition() else fn()
+        lambda _: fn() if condition() else Break()
     ),
 
     # Usage:
