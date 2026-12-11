@@ -13,7 +13,7 @@ class StatementCompiler:
 
     def block(self, statements: list[ast.stmt], indent: int = 4,
               arguments: set[str] | None = None, tuple_result: bool = True,
-              flatten: bool = False) -> str:
+              flatten: bool = False, bare_single: bool = False) -> str:
 
         from .analysis import boxed_names
 
@@ -54,7 +54,10 @@ class StatementCompiler:
             if tuple_result:
                 return f"({expressions[0]},)"
 
-            return expressions[0]
+            if bare_single:
+                return expressions[0]
+
+            return "(\n" + pad + expressions[0] + "\n" + " " * indent + ")"
 
         return "(\n" + ",\n".join(pad + line for line in expressions) + ",\n" + " " * indent + ")"
 
@@ -325,9 +328,13 @@ class StatementCompiler:
             test = render_expr(node.test, c.boxed, indent)
 
             # A single branch expression does not need a one-item tuple.
-            yes = self.block(node.body, indent + 4, tuple_result=False)
+            yes = self.block(
+                node.body, indent + 4, tuple_result=False, bare_single=True
+            )
             no = (
-                self.block(node.orelse, indent + 4, tuple_result=False)
+                self.block(
+                    node.orelse, indent + 4, tuple_result=False, bare_single=True
+                )
                 if node.orelse else "None"
             )
 
