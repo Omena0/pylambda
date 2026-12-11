@@ -50,3 +50,9 @@ assert "compiler.runtime" not in empty_class
 
 reference = Path("out.py").read_text(encoding="utf-8")
 assert Compiler("out.py").compile(reference) == reference
+
+poc_runner = Compiler("poc_tests.py").compile(
+    Path("poc_tests.py").read_text(encoding="utf-8")
+)
+assert "((Continue(),) if" not in poc_runner
+assert "(Continue() if not file.endswith('.py') else None)" in poc_runner
