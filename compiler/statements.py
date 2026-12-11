@@ -610,11 +610,8 @@ class StatementCompiler:
         c.types = previous_types
         function_lambda = f"lambda {', '.join(rendered)}: {body}"
 
-        expression = (
-            f"{helper}({function_lambda}, {node.name!r})"
-            if helper is not None
-            else function_lambda
-        )
+        # The inline Function helper follows pocs/fr.py and accepts only fn.
+        expression = f"{helper}({function_lambda})" if helper is not None else function_lambda
 
         if node.decorator_list:
             for decorator in reversed(node.decorator_list):
