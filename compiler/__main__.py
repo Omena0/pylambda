@@ -1,4 +1,4 @@
 from .cli import main
 import sys
 
-main(sys.argv)
+main(sys.argv[1:])
