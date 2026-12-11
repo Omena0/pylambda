@@ -417,7 +417,7 @@ class StatementCompiler:
             raise c.error(node, f"no binding for nonlocal '{name}' found")
         c.function_depth += 1
         try:
-            body = self.block(node.body, indent + 8, arguments=arg_names, tuple_result=False)
+            body = self.block(node.body, indent + 4, arguments=arg_names, tuple_result=False)
             if not has_explicit_return and not (
                 len(node.body) == 1 and isinstance(node.body[0], (ast.With, ast.Pass))
             ):
@@ -526,13 +526,13 @@ class StatementCompiler:
 
         rest_body = (
             self._with(rest, body, indent + 4)
-            if rest else self.block(body, indent + 4)
+            if rest else self.block(body, indent + 8)
         )
         callback_body = (
             f"({prefix}, {rest_body})" if prefix is not None else rest_body
         )
-        callback_indent = " " * (indent + 4)
-        closing_indent = " " * indent
+        callback_indent = " " * (indent + 8)
+        closing_indent = " " * (indent + 4)
         return (
             f"{helper}({manager})(\n"
             + callback_indent + f"lambda {parameter}: {callback_body}\n"
@@ -554,10 +554,10 @@ class StatementCompiler:
             helper = c.helper("Except")
             return (
                 f"{helper}(\n"
-                + f"            {handler_body}, {exception}\n"
-                + "        )(\n"
-                + f"            {body}\n"
-                + "        )()"
+                + " " * (indent + 8) + f"{handler_body}, {exception}\n"
+                + " " * (indent + 4) + ")(\n"
+                + " " * (indent + 8) + f"{body}\n"
+                + " " * (indent + 4) + ")()"
             )
 
         helper = c.helper("Try")

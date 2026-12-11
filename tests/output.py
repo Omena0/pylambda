@@ -18,3 +18,22 @@ assert "With(manager)(\n" in output
 assert "lambda _:" in output
 assert "__pl_entered_" not in output
 assert "#!" not in output
+
+from pathlib import Path
+
+for source_file in ("tests.py", "poc_tests.py", "in.py"):
+    compiled = Compiler(source_file).compile(
+        Path(source_file).read_text(encoding="utf-8")
+    )
+    assert "#!" not in compiled
+    assert "__pl_" not in compiled
+
+reference_output = Compiler("in.py").compile(
+    Path("in.py").read_text(encoding="utf-8")
+)
+assert "    socket := __import__('socket')," in reference_output
+assert "    threading := __import__('threading')," in reference_output
+assert "    handle := lambda client: (" in reference_output
+assert "        With(client)(" in reference_output
+assert "            lambda _: (" in reference_output
+assert "    client := server.accept()[0]," in reference_output
