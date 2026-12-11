@@ -48,7 +48,8 @@ class Compiler:
             if isinstance(node, ast.Name)
         }
         self.loaded_names = {
-            node.id for node in ast.walk(module)
+            node.id
+            for node in ast.walk(module)
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
         }
         self._reserved.update(
@@ -85,7 +86,10 @@ class Compiler:
             "    ## Inline POC runtime",
         ]
         header.extend(runtime_entries)
-        header.extend(["", "    ## User program"])
+        header.extend([
+            "",
+            "    ## User program",
+        ])
 
         # block(..., flatten=True) already indents each module entry.
         if body:
@@ -308,7 +312,9 @@ class Compiler:
                 aliases["Function"],
                 "lambda fn: lambda *args, **kwargs: (\n"
                 "        (result := [None]),\n"
-                f"        {aliases['Except']}(lambda e: (result.__setitem__(0, e.value), True)[1], {private['_Return']})(\n"
+                f"        {aliases['Except']}("
+                "lambda e: (result.__setitem__(0, e.value), True)[1], "
+                f"{private['_Return']})(\n"
                 "            lambda: fn(*args, **kwargs)\n"
                 "        )(),\n"
                 "        result[0],\n"
@@ -326,7 +332,8 @@ class Compiler:
                 "            lambda item: (\n"
                 f"                {aliases['Except']}(lambda e: (\n"
                 f"                    state.__setitem__(0, isinstance(e, {private['_Break']})),\n"
-                f"                    isinstance(e, ({private['_Break']}, {private['_Continue']})) or (_ for _ in ()).throw(e)\n"
+                f"                    isinstance(e, ({private['_Break']}, "
+                f"{private['_Continue']})) or (_ for _ in ()).throw(e)\n"
                 "                )[1])(lambda: fn(item))(),\n"
                 "                not state[0]\n"
                 "            )[1],\n"
@@ -369,7 +376,8 @@ class Compiler:
         if "Assert" in required:
             add(
                 aliases["Assert"],
-                f"lambda condition, message=None: None if condition() else {aliases['Raise']}(AssertionError(message))"
+                f"lambda condition, message=None: None if condition() else "
+                f"{aliases['Raise']}(AssertionError(message))"
             )
 
         # POC: pocs/ua.py. This tuple expression validates and materializes
@@ -381,9 +389,16 @@ class Compiler:
                 "        (values := list(iterable)),\n"
                 "        (before := star if star >= 0 else count),\n"
                 "        (after := count - star - 1 if star >= 0 else 0),\n"
-                "        (_ for _ in ()).throw(ValueError('not enough values to unpack')) if len(values) < before + after else None,\n"
-                "        (_ for _ in ()).throw(ValueError('too many values to unpack')) if star < 0 and len(values) > count else None,\n"
-                "        tuple(values[:before] + ([values[before:len(values)-after if after else len(values)]] if star >= 0 else []) + (values[len(values)-after:] if after else []))\n"
+                "        (_ for _ in ()).throw(ValueError('not enough values to unpack')) "
+                "if len(values) < before + after else None,\n"
+                "        (_ for _ in ()).throw(ValueError('too many values to unpack')) "
+                "if star < 0 and len(values) > count else None,\n"
+                "        tuple(\n"
+                "            values[:before] +\n"
+                "            ([values[before:len(values)-after if after else len(values)]] "
+                "if star >= 0 else []) +\n"
+                "            (values[len(values)-after:] if after else [])\n"
+                "        )\n"
                 "    )[-1]"
             )
 

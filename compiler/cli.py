@@ -18,10 +18,20 @@ class _GeneratedNameObfuscator(ast.NodeTransformer):
     def __init__(self, tree: ast.AST) -> None:
         self.mapping: dict[str, str] = {}
         reserved = set(dir(builtins)) | set(dir(__builtins__))
-        reserved.update(node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and not node.id.startswith("__pl_"))
+        reserved.update(
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and not node.id.startswith("__pl_")
+        )
         index = 0
         for node in ast.walk(tree):
-            name = node.id if isinstance(node, ast.Name) else node.arg if isinstance(node, ast.arg) else None
+            name = (
+                node.id if isinstance(node, ast.Name)
+                else node.arg if isinstance(node, ast.arg)
+                else None
+            )
+            # Generated names are renamed consistently; source-level names
+            # are kept intact so the output's public bindings remain readable.
             if name and name.startswith("__pl_") and name not in self.mapping:
                 while True:
                     candidate = f"v{index:x}"
@@ -47,7 +57,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("source", help="Python source file")
     parser.add_argument("output", nargs="?", help="output file (defaults to stdout)")
-    parser.add_argument("--minify", action="store_true", help="remove comments and unnecessary whitespace")
+    parser.add_argument(
+        "--minify",
+        action="store_true",
+        help="remove comments and unnecessary whitespace",
+    )
     parser.add_argument(
         "--obfuscate",
         action="store_true",

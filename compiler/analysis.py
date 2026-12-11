@@ -99,6 +99,8 @@ def boxed_names(statements: list[ast.stmt], arguments: set[str] | None = None) -
                 target_stores, _ = names_in(statement.target)
                 stores.update(target_stores)
 
+            # Values written inside a generated callback need a shared
+            # cell only when a later suite or statement reads that binding.
             crossing_loads: set[str] = set()
             for other_index, other_suite in enumerate(suites):
                 if other_index != suite_index:
@@ -158,6 +160,7 @@ class TypeAnalyzer:
         return inferred.__name__ if isinstance(inferred, type) else repr(inferred)
 
     def infer(self, node: ast.AST) -> object | None:
+        """Infer only types supported by syntax, leaving dynamic calls unknown."""
         if isinstance(node, ast.Constant):
             return type(node.value)
 
@@ -207,7 +210,11 @@ class TypeAnalyzer:
             self.assign(target.id, self.infer(value), target)
             return
 
-        if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)) and len(target.elts) == len(value.elts):
+        if (
+            isinstance(target, (ast.Tuple, ast.List))
+            and isinstance(value, (ast.Tuple, ast.List))
+            and len(target.elts) == len(value.elts)
+        ):
             if any(isinstance(item, ast.Starred) for item in target.elts):
                 return
 
@@ -249,16 +256,27 @@ class TypeAnalyzer:
                     if expected is None or element_type is object:
                         return True
 
-                    members = element_type if isinstance(element_type, frozenset) else {element_type}
+                    members = (
+                        element_type
+                        if isinstance(element_type, frozenset)
+                        else {element_type}
+                    )
                     return all(item == expected for item in members)
 
                 if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
-                    members = element_type if isinstance(element_type, frozenset) else {element_type}
+                    members = (
+                        element_type
+                        if isinstance(element_type, frozenset)
+                        else {element_type}
+                    )
                     return all(self.annotation_matches(item, sub) for item in members)
 
             return inferred is base
 
         if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
-            return self.annotation_matches(inferred, annotation.left) or self.annotation_matches(inferred, annotation.right)
+            return (
+                self.annotation_matches(inferred, annotation.left)
+                or self.annotation_matches(inferred, annotation.right)
+            )
 
         return True

@@ -239,7 +239,10 @@ class StatementCompiler:
                     c.types.annotations[node.target.id] = node.annotation
 
                     if c.function_depth == 0:
-                        return f"globals().setdefault('__annotations__', {{}}).setdefault({node.target.id!r}, {annotation})"
+                        return (
+                            "globals().setdefault('__annotations__', {})."
+                            f"setdefault({node.target.id!r}, {annotation})"
+                        )
 
                 return "None"
 
@@ -269,7 +272,10 @@ class StatementCompiler:
             )
 
             if node.simple and isinstance(node.target, ast.Name) and c.function_depth == 0:
-                parts.append(f"globals().setdefault('__annotations__', {{}}).__setitem__({node.target.id!r}, {annotation})")
+                parts.append(
+                    "globals().setdefault('__annotations__', {}).__setitem__("
+                    f"{node.target.id!r}, {annotation})"
+                )
 
             return "(" + ", ".join(parts) + ")"
 
@@ -306,9 +312,12 @@ class StatementCompiler:
             if isinstance(node.target, ast.Subscript):
                 key = c.temp("index")
 
-                return (f"({obj} := {render_expr(node.target.value, c.boxed)}, "
-                        f"{key} := {render_expr(node.target.slice, c.boxed)}, "
-                        f"{obj}.__setitem__({key}, __import__('operator').{op}({obj}[{key}], {right})))")
+                return (
+                    f"({obj} := {render_expr(node.target.value, c.boxed)}, "
+                    f"{key} := {render_expr(node.target.slice, c.boxed)}, "
+                    f"{obj}.__setitem__({key}, "
+                    f"__import__('operator').{op}({obj}[{key}], {right})))"
+                )
 
             raise c.error(node, "unsupported augmented assignment target")
 
@@ -433,7 +442,10 @@ class StatementCompiler:
                 raise c.error(node, "unsupported __future__ feature")
 
             if node.level:
-                raise c.error(node, "relative imports are not supported in generated standalone files")
+                raise c.error(
+                    node,
+                    "relative imports are not supported in generated standalone files",
+                )
 
             if any(alias.name == "*" for alias in node.names):
                 raise c.error(node, "star imports are not supported")
@@ -444,7 +456,10 @@ class StatementCompiler:
 
             for alias in node.names:
                 name = alias.asname or alias.name
-                imported = f"getattr(__import__({module!r}, fromlist={imported_names!r}), {alias.name!r})"
+                imported = (
+                    f"getattr(__import__({module!r}, "
+                    f"fromlist={imported_names!r}), {alias.name!r})"
+                )
                 parts.append(self._assign_name(name, imported))
 
             return parts[0] if len(parts) == 1 else parts
@@ -523,7 +538,17 @@ class StatementCompiler:
                 c.types.annotations[argument.arg] = argument.annotation
 
                 if isinstance(argument.annotation, ast.Name):
-                    inferred_type = {"int": int, "float": float, "str": str, "bytes": bytes, "bool": bool, "list": list, "dict": dict, "tuple": tuple, "set": set}.get(argument.annotation.id)
+                    inferred_type = {
+                        "int": int,
+                        "float": float,
+                        "str": str,
+                        "bytes": bytes,
+                        "bool": bool,
+                        "list": list,
+                        "dict": dict,
+                        "tuple": tuple,
+                        "set": set,
+                    }.get(argument.annotation.id)
 
                     if inferred_type is not None:
                         c.types.types[argument.arg] = inferred_type
@@ -533,7 +558,12 @@ class StatementCompiler:
                 inferred = c.types.infer(default)
 
                 if not c.types.annotation_matches(inferred, argument.annotation):
-                    raise c.error(node, f"default for '{argument.arg}' has type {c.type_name(inferred)}, expected {ast.unparse(argument.annotation)}")
+                    raise c.error(
+                        node,
+                        f"default for '{argument.arg}' has type "
+                        f"{c.type_name(inferred)}, expected "
+                        f"{ast.unparse(argument.annotation)}",
+                    )
 
         previous = c.boxed
         previous_globals = c.global_names
@@ -564,10 +594,18 @@ class StatementCompiler:
 
         if node.returns is not None:
             for returned in self._returns(node.body):
-                inferred = c.types.infer(returned.value) if returned.value is not None else type(None)
+                inferred = (
+                    c.types.infer(returned.value)
+                    if returned.value is not None
+                    else type(None)
+                )
 
                 if not c.types.annotation_matches(inferred, node.returns):
-                    raise c.error(returned, f"return has type {c.type_name(inferred)}, expected {ast.unparse(node.returns)}")
+                    raise c.error(
+                        returned,
+                        f"return has type {c.type_name(inferred)}, expected "
+                        f"{ast.unparse(node.returns)}",
+                    )
 
         c.types = previous_types
         function_lambda = f"lambda {', '.join(rendered)}: {body}"
@@ -604,8 +642,19 @@ class StatementCompiler:
                 for key, value in annotations.items()
             }
 
-            rendered_annotations = "{" + ", ".join(f"{key!r}: {value}" for key, value in values.items()) + "}"
-            expression = f"({temp} := {expression}, setattr({temp}, '__annotations__', {rendered_annotations}), {temp})[-1]"
+            rendered_annotations = (
+                "{"
+                + ", ".join(
+                    f"{key!r}: {value}"
+                    for key, value in values.items()
+                )
+                + "}"
+            )
+            expression = (
+                f"({temp} := {expression}, "
+                f"setattr({temp}, '__annotations__', {rendered_annotations}), "
+                f"{temp})[-1]"
+            )
 
         return self._assign_name(node.name, expression) if bind else expression
 
@@ -862,10 +911,20 @@ class StatementCompiler:
 
             elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
                 if statement.value is not None:
-                    entries.append(f"{namespace}.__setitem__({statement.target.id!r}, {render_expr(statement.value, c.boxed, indent)})")
+                    entries.append(
+                        f"{namespace}.__setitem__({statement.target.id!r}, "
+                        f"{render_expr(statement.value, c.boxed, indent)})"
+                    )
 
-                annotation = repr(ast.unparse(statement.annotation)) if c.future_annotations else ast.unparse(statement.annotation)
-                entries.append(f"{namespace}.setdefault('__annotations__', {{}}).__setitem__({statement.target.id!r}, {annotation})")
+                annotation = (
+                    repr(ast.unparse(statement.annotation))
+                    if c.future_annotations
+                    else ast.unparse(statement.annotation)
+                )
+                entries.append(
+                    f"{namespace}.setdefault('__annotations__', {{}})"
+                    f".__setitem__({statement.target.id!r}, {annotation})"
+                )
 
             elif (
                 isinstance(statement, ast.Expr)
@@ -878,7 +937,10 @@ class StatementCompiler:
                 continue
 
             else:
-                raise c.error(statement, "class bodies currently support methods and simple assignments")
+                raise c.error(
+                    statement,
+                    "class bodies currently support methods and simple assignments",
+                )
 
         # The namespace is the final tuple element passed to type(). This
         # remains a real tuple even when an empty class has no other entries.
