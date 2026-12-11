@@ -377,10 +377,10 @@ class StatementCompiler:
         c.function_depth += 1
         try:
             body = self.block(node.body, indent + 8, arguments=arg_names, tuple_result=False)
-        if not has_explicit_return and not (
-            len(node.body) == 1 and isinstance(node.body[0], (ast.With, ast.Pass))
-        ):
-            body = f"({body}, None)[-1]"
+            if not has_explicit_return and not (
+                len(node.body) == 1 and isinstance(node.body[0], (ast.With, ast.Pass))
+            ):
+                body = f"({body}, None)[-1]"
         finally:
             c.function_depth -= 1
         c.boxed = previous
