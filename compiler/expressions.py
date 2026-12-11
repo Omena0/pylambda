@@ -51,7 +51,9 @@ def render_expr(node: ast.expr, boxed: set[str] | None = None, indent: int = 0) 
         if len(pad) + len(inline) <= 88 and "\n" not in inline:
             return inline
         continuation = " " * (indent + 4)
-        return left + f"\n{continuation}{operator} " + right.replace("\n", "\n" + continuation)
+        return f"{left}\n{continuation}{operator} " + right.replace(
+            "\n", "\n" + continuation
+        )
 
     if isinstance(node, ast.JoinedStr):
         return ast.unparse(node)
@@ -59,7 +61,7 @@ def render_expr(node: ast.expr, boxed: set[str] | None = None, indent: int = 0) 
     if isinstance(node, ast.Dict) and len(ast.unparse(node)) > 88:
         entries = []
         for key, value in zip(node.keys, node.values):
-            key_text = "**" if key is None else render_expr(key, set(), indent + 4) + ": "
+            key_text = "**" if key is None else f"{render_expr(key, set(), indent + 4)}: "
             entries.append(" " * (indent + 8) + key_text + render_expr(value, set(), indent + 4))
         return "{\n" + ",\n".join(entries) + "\n" + " " * (indent + 4) + "}"
 

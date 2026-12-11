@@ -145,6 +145,7 @@ class TypeAnalyzer:
     def describe(inferred: object | None) -> str:
         if inferred is None:
             return "unknown"
+
         if isinstance(inferred, tuple):
             element = inferred[1]
             element_name = (
@@ -153,84 +154,111 @@ class TypeAnalyzer:
                 else getattr(element, "__name__", repr(element))
             )
             return f"{inferred[0].__name__}[{element_name}]"
-        if isinstance(inferred, type):
-            return inferred.__name__
-        return repr(inferred)
+
+        return inferred.__name__ if isinstance(inferred, type) else repr(inferred)
 
     def infer(self, node: ast.AST) -> object | None:
         if isinstance(node, ast.Constant):
             return type(node.value)
+
         if isinstance(node, (ast.List, ast.ListComp)):
             if isinstance(node, ast.List) and node.elts:
                 items = {self.infer(item) for item in node.elts}
                 return (list, items.pop()) if len(items) == 1 else (list, frozenset(items))
             return (list, object)
+
         if isinstance(node, ast.Tuple):
             return tuple
+
         if isinstance(node, ast.Set):
             return set
+
         if isinstance(node, ast.Dict):
             return dict
+
         if isinstance(node, ast.Name):
             return self.types.get(node.id)
+
         if isinstance(node, ast.UnaryOp):
             value = self.infer(node.operand)
             return bool if isinstance(node.op, ast.Not) else value
+
         if isinstance(node, (ast.Compare, ast.BoolOp)):
             return bool
+
         if isinstance(node, ast.IfExp):
             left, right = self.infer(node.body), self.infer(node.orelse)
             return left if left == right else object
+
         if isinstance(node, ast.BinOp):
             left, right = self.infer(node.left), self.infer(node.right)
+
             if left == right and left in (int, float, complex, str, bytes):
                 return float if isinstance(node.op, ast.Div) else left
+
             if left in (int, float) and right in (int, float):
                 return float if float in (left, right) or isinstance(node.op, ast.Div) else int
             return object
+
         return None
 
     def assign_target(self, target: ast.AST, value: ast.AST) -> None:
         if isinstance(target, ast.Name):
             self.assign(target.id, self.infer(value), target)
             return
+
         if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)) and len(target.elts) == len(value.elts):
             if any(isinstance(item, ast.Starred) for item in target.elts):
                 return
+
             for child_target, child_value in zip(target.elts, value.elts):
                 self.assign_target(child_target, child_value)
 
     def annotation_matches(self, inferred: object | None, annotation: ast.AST) -> bool:
         if inferred is None or inferred is object:
             return True
+
         if isinstance(annotation, ast.Name):
             expected = {
                 "int": int, "float": float, "str": str, "bytes": bytes,
                 "bool": bool, "list": list, "tuple": tuple, "dict": dict,
                 "set": set, "object": object,
             }.get(annotation.id)
+
             if expected is None:
                 return True
+
             if isinstance(inferred, tuple):
                 return inferred[0] is expected
+
             return isinstance(inferred, type) and issubclass(inferred, expected)
+
         if isinstance(annotation, ast.Subscript) and isinstance(annotation.value, ast.Name):
             base = {"list": list, "tuple": tuple, "dict": dict, "set": set}.get(annotation.value.id)
+
             if base is None:
                 return True
+
             if isinstance(inferred, tuple) and inferred[0] is base:
                 element_type = inferred[1]
                 sub = annotation.slice
+
                 if isinstance(sub, ast.Name):
                     expected = {"int": int, "float": float, "str": str, "bool": bool}.get(sub.id)
+
                     if expected is None or element_type is object:
                         return True
+
                     members = element_type if isinstance(element_type, frozenset) else {element_type}
                     return all(item == expected for item in members)
+
                 if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
                     members = element_type if isinstance(element_type, frozenset) else {element_type}
                     return all(self.annotation_matches(item, sub) for item in members)
+
             return inferred is base
+
         if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
             return self.annotation_matches(inferred, annotation.left) or self.annotation_matches(inferred, annotation.right)
+
         return True

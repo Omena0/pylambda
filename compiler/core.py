@@ -65,9 +65,11 @@ class Compiler:
                 else self.temp("runtime")
             )
             header.append(f"    {runtime_alias} := __import__('compiler.runtime', fromlist=[{imports}]),")
-            for name in names:
-                header.append(f"    {self._helper_aliases[name]} := {runtime_alias}.{name},")
-        header.extend(["", "    ## User program start", "    " + body, ")"])
+            header.extend(
+                f"    {self._helper_aliases[name]} := {runtime_alias}.{name},"
+                for name in names
+            )
+        header.extend(["", "    ## User program start", f"    {body}", ")"])
         return "\n".join(header) + "\n"
 
     def _validate(self, module: ast.Module) -> None:
@@ -163,7 +165,7 @@ class Compiler:
 
     @staticmethod
     def inplace_operator(node: ast.operator) -> str:
-        return "i" + type(node).__name__.lower()
+        return f"i{type(node).__name__.lower()}"
 
     def source_line(self, node: ast.AST) -> str | None:
         line = getattr(node, "lineno", None)

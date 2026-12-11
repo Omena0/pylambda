@@ -118,7 +118,7 @@ class StatementCompiler:
                 try:
                     c.types.assign_target(target, node.value)
                 except TypeError as error:
-                    raise c.error(node, str(error))
+                    raise c.error(node, str(error)) from error
 
             # Simple-name assignment is already an expression.
             if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
@@ -180,7 +180,7 @@ class StatementCompiler:
                 try:
                     c.types.assign(node.target.id, inferred, node)
                 except TypeError as error:
-                    raise c.error(node, str(error))
+                    raise c.error(node, str(error)) from error
             parts = (
                 [self._assign_name(node.target.id, value)]
                 if isinstance(node.target, ast.Name)
@@ -201,18 +201,24 @@ class StatementCompiler:
                 try:
                     c.types.assign(name, inferred, node)
                 except TypeError as error:
-                    raise c.error(node, str(error))
+                    raise c.error(node, str(error)) from error
+
                 return self._assign_name(name, f"__import__('operator').{op}({current}, {right})")
+
             obj = c.temp("object")
+
             if isinstance(node.target, ast.Attribute):
                 return (f"({obj} := {render_expr(node.target.value, c.boxed)}, "
                         f"setattr({obj}, {node.target.attr!r}, __import__('operator').{op}"
                         f"(getattr({obj}, {node.target.attr!r}), {right})))")
+
             if isinstance(node.target, ast.Subscript):
                 key = c.temp("index")
+
                 return (f"({obj} := {render_expr(node.target.value, c.boxed)}, "
                         f"{key} := {render_expr(node.target.slice, c.boxed)}, "
                         f"{obj}.__setitem__({key}, __import__('operator').{op}({obj}[{key}], {right})))")
+
             raise c.error(node, "unsupported augmented assignment target")
 
         if isinstance(node, ast.If):
@@ -288,6 +294,7 @@ class StatementCompiler:
             helper = c.helper("Assert")
             test = render_expr(node.test, c.boxed, indent)
             message = render_expr(node.msg, c.boxed, indent) if node.msg else "None"
+
             return f"{helper}(lambda: {test}, {message})"
 
         if isinstance(node, ast.Import):
@@ -334,68 +341,90 @@ class StatementCompiler:
             raise c.error(node, "match statements are not supported yet")
 
         raise c.error(node, f"unsupported statement: {type(node).__name__}")
-
     def _function(self, node: ast.FunctionDef, indent: int, bind: bool = True) -> str:
         c = self.compiler
+
         has_explicit_return = bool(self._returns(node.body))
         helper = c.helper("Function") if has_explicit_return else None
+
         args = node.args
         positional = [arg.arg for arg in args.posonlyargs + args.args]
+
         defaults = list(args.defaults)
         default_offset = len(positional) - len(defaults)
+
         rendered: list[str] = []
+
         for index, arg in enumerate(args.posonlyargs + args.args):
             entry = arg.arg
+
             if index >= default_offset:
-                entry += "=" + render_expr(defaults[index - default_offset], c.boxed, indent)
+                entry += f"={render_expr(defaults[index - default_offset], c.boxed, indent)}"
+
             rendered.append(entry)
             if index + 1 == len(args.posonlyargs) and args.posonlyargs:
                 rendered.append("/")
+
         if args.vararg:
             rendered.append("*" + args.vararg.arg)
+
         elif args.kwonlyargs:
             rendered.append("*")
+
         for arg, default in zip(args.kwonlyargs, args.kw_defaults):
             entry = arg.arg
             if default is not None:
                 entry += "=" + render_expr(default, c.boxed, indent)
             rendered.append(entry)
+
         if args.kwarg:
             rendered.append("**" + args.kwarg.arg)
 
         arg_names = set(positional)
         arg_names.update(arg.arg for arg in args.kwonlyargs)
+
         if args.vararg:
             arg_names.add(args.vararg.arg)
+
         if args.kwarg:
             arg_names.add(args.kwarg.arg)
 
         previous_types = c.types
+
         from .analysis import TypeAnalyzer
         c.types = TypeAnalyzer()
+
         for argument in args.posonlyargs + args.args + args.kwonlyargs:
             if argument.annotation is not None:
                 c.types.annotations[argument.arg] = argument.annotation
+
                 if isinstance(argument.annotation, ast.Name):
                     inferred_type = {"int": int, "float": float, "str": str, "bytes": bytes, "bool": bool, "list": list, "dict": dict, "tuple": tuple, "set": set}.get(argument.annotation.id)
+
                     if inferred_type is not None:
                         c.types.types[argument.arg] = inferred_type
+
         for argument, default in zip(args.args[::-1], args.defaults[::-1]):
             if argument.annotation is not None:
                 inferred = c.types.infer(default)
+
                 if not c.types.annotation_matches(inferred, argument.annotation):
                     raise c.error(node, f"default for '{argument.arg}' has type {c.type_name(inferred)}, expected {ast.unparse(argument.annotation)}")
+
         previous = c.boxed
         previous_globals = c.global_names
         previous_nonlocals = c.nonlocal_names
+
         c.boxed = previous - arg_names
         c.global_names = self._declarations(node.body, ast.Global)
         c.nonlocal_names = self._declarations(node.body, ast.Nonlocal)
-        missing_nonlocals = c.nonlocal_names - previous
-        if missing_nonlocals:
+
+        if missing_nonlocals := c.nonlocal_names - previous:
             name = sorted(missing_nonlocals)[0]
             raise c.error(node, f"no binding for nonlocal '{name}' found")
+
         c.function_depth += 1
+
         try:
             body = self.block(node.body, indent + 8, arguments=arg_names, tuple_result=False)
             if not has_explicit_return and not (
@@ -404,98 +433,135 @@ class StatementCompiler:
                 body = f"({body}, None)[-1]"
         finally:
             c.function_depth -= 1
+
         c.boxed = previous
         c.global_names = previous_globals
         c.nonlocal_names = previous_nonlocals
+
         if node.returns is not None:
             for returned in self._returns(node.body):
                 inferred = c.types.infer(returned.value) if returned.value is not None else type(None)
+
                 if not c.types.annotation_matches(inferred, node.returns):
                     raise c.error(returned, f"return has type {c.type_name(inferred)}, expected {ast.unparse(node.returns)}")
+
         c.types = previous_types
         function_lambda = f"lambda {', '.join(rendered)}: {body}"
+
         expression = (
             f"{helper}({function_lambda}, {node.name!r})"
             if helper is not None
             else function_lambda
         )
+
         if node.decorator_list:
             for decorator in reversed(node.decorator_list):
                 expression = f"{render_expr(decorator, c.boxed, indent)}({expression})"
-        annotations = {}
-        for argument in args.posonlyargs + args.args + args.kwonlyargs:
-            if argument.annotation is not None:
-                annotations[argument.arg] = ast.unparse(argument.annotation)
+
+        annotations = {
+            argument.arg: ast.unparse(argument.annotation)
+            for argument in args.posonlyargs + args.args + args.kwonlyargs
+            if argument.annotation is not None
+        }
+
         if args.vararg and args.vararg.annotation is not None:
             annotations[args.vararg.arg] = ast.unparse(args.vararg.annotation)
+
         if args.kwarg and args.kwarg.annotation is not None:
             annotations[args.kwarg.arg] = ast.unparse(args.kwarg.annotation)
+
         if node.returns is not None:
             annotations["return"] = ast.unparse(node.returns)
+
         if annotations:
             temp = c.temp("function")
             values = {
                 key: (repr(value) if c.future_annotations else value)
                 for key, value in annotations.items()
             }
+
             rendered_annotations = "{" + ", ".join(f"{key!r}: {value}" for key, value in values.items()) + "}"
             expression = f"({temp} := {expression}, setattr({temp}, '__annotations__', {rendered_annotations}), {temp})[-1]"
+
+        return self._assign_name(node.name, expression) if bind else expression
         return self._assign_name(node.name, expression) if bind else expression
 
     @staticmethod
     def _returns(statements: list[ast.stmt]) -> list[ast.Return]:
         result: list[ast.Return] = []
+
         class Visitor(ast.NodeVisitor):
             def visit_Return(self, node: ast.Return) -> None:
                 result.append(node)
+
             def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
                 return
+
             visit_AsyncFunctionDef = visit_FunctionDef
+
             def visit_Lambda(self, node: ast.Lambda) -> None:
                 return
+
             def visit_ClassDef(self, node: ast.ClassDef) -> None:
                 return
+
         visitor = Visitor()
+
         for statement in statements:
             visitor.visit(statement)
+
         return result
 
     @staticmethod
     def _declarations(statements: list[ast.stmt], kind: type[ast.stmt]) -> set[str]:
         names: set[str] = set()
+
         class Visitor(ast.NodeVisitor):
             def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
                 return
+
             visit_AsyncFunctionDef = visit_FunctionDef
+
             def visit_Lambda(self, node: ast.Lambda) -> None:
                 return
+
             def visit_ClassDef(self, node: ast.ClassDef) -> None:
                 return
+
             def visit_Global(self, node: ast.Global) -> None:
                 if kind is ast.Global:
                     names.update(node.names)
+
             def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
                 if kind is ast.Nonlocal:
                     names.update(node.names)
+
         visitor = Visitor()
         for statement in statements:
             visitor.visit(statement)
+
         return names
 
     def _with(self, items: list[ast.withitem], body: list[ast.stmt], indent: int) -> str:
         c = self.compiler
         helper = c.helper("With")
+
         if not items:
             return self.block(body, indent + 4)
+
         item, *rest = items
         manager = render_expr(item.context_expr, c.boxed, indent)
+
         value = c.temp("entered")
         rest_body = self._with(rest, body, indent + 4) if rest else self.block(body, indent + 8)
+
         if item.optional_vars is None:
             callback = f"lambda {value}: {rest_body}"
+
         else:
             assign = ", ".join(self._unpack(item.optional_vars, value, indent + 8))
             callback = f"lambda {value}: ({assign}, {rest_body})"
+
         return f"{helper}({manager})({callback})"
 
     def _try(self, node: ast.Try, indent: int) -> str:
@@ -505,19 +571,23 @@ class StatementCompiler:
         # Keep a simple single-handler try/except close to the source syntax.
         if len(node.handlers) == 1 and not node.orelse and not node.finalbody:
             handler = node.handlers[0]
+
             exception = "BaseException" if handler.type is None else render_expr(handler.type, c.boxed, indent)
             parameter = handler.name or (
                 "exc" if "exc" not in c._reserved else c.temp("exception")
             )
+
             handler_body = f"lambda {parameter}: {self.block(handler.body, indent + 8)}"
             helper = c.helper("Except")
+
             handler_line = c.source_line(handler)
             try_line = c.source_line(node)
+
             handler_comment = f"        #! {handler_line}\n" if handler_line else ""
             try_comment = f"        #! {try_line}\n" if try_line else ""
+
             return (
-                f"{helper}(\n"
-                + handler_comment
+                f"{helper}(\n{handler_comment}"
                 + f"            {handler_body}, {exception}\n"
                 + "        )(\n"
                 + try_comment
@@ -527,54 +597,77 @@ class StatementCompiler:
 
         helper = c.helper("Try")
         handlers: list[str] = []
+
         for handler in node.handlers:
             exception = "BaseException" if handler.type is None else render_expr(handler.type, c.boxed, indent)
             parameter = handler.name or c.temp("exception")
+
             handler_body = self.block(handler.body, indent + 8)
             handlers.append(f"({exception}, lambda {parameter}: {handler_body})")
-        handler_tuple = "(" + ", ".join(handlers) + ("," if len(handlers) == 1 else "") + ")"
+
         otherwise = f"lambda: {self.block(node.orelse, indent + 8)}" if node.orelse else "None"
         final = f"lambda: {self.block(node.finalbody, indent + 8)}" if node.finalbody else "None"
+
+        handler_tuple = (
+            "(" + ", ".join(handlers) + ("," if len(handlers) == 1 else "") + ")"
+        )
         return f"{helper}({body}, {handler_tuple}, {otherwise}, {final})"
 
     def _class(self, node: ast.ClassDef, indent: int) -> str:
         c = self.compiler
         helper = c.helper("Class")
+
         if getattr(node, "type_params", ()):
             raise c.error(node, "generic class definitions are not supported yet")
+
         if node.keywords:
             raise c.error(node, "class keyword arguments (including metaclass=) are not supported yet")
+
         namespace = c.temp("namespace")
         bases = ", ".join(render_expr(base, c.boxed, indent) for base in node.bases)
+
         if not bases:
             bases = "object,"
+
         elif len(node.bases) == 1:
             bases += ","
+
         entries: list[str] = []
         for statement in node.body:
             if isinstance(statement, ast.FunctionDef):
                 value = self._function(statement, indent + 8, bind=False)
                 entries.append(f"{namespace}.__setitem__({statement.name!r}, {value})")
+
             elif isinstance(statement, ast.Assign) and all(isinstance(t, ast.Name) for t in statement.targets):
                 value = render_expr(statement.value, c.boxed, indent)
+
                 tmp = c.temp("class_value")
                 entries.append(f"{tmp} := {value}")
+
                 for target in statement.targets:
                     entries.append(f"{namespace}.__setitem__({target.id!r}, {tmp})")
+
             elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
                 if statement.value is not None:
                     entries.append(f"{namespace}.__setitem__({statement.target.id!r}, {render_expr(statement.value, c.boxed, indent)})")
+
                 annotation = repr(ast.unparse(statement.annotation)) if c.future_annotations else ast.unparse(statement.annotation)
                 entries.append(f"{namespace}.setdefault('__annotations__', {{}}).__setitem__({statement.target.id!r}, {annotation})")
+
             elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str):
                 entries.append(f"{namespace}.__setitem__('__doc__', {statement.value.value!r})")
+
             elif isinstance(statement, ast.Pass):
                 continue
+
             else:
                 raise c.error(statement, "class bodies currently support methods and simple assignments")
+
         body = "(" + ", ".join(entries + [namespace]) + ")[-1]"
         expression = f"{helper}({node.name!r}, ({bases}), (lambda {namespace}: {body})({{}}))"
+
         if node.decorator_list:
             for decorator in reversed(node.decorator_list):
                 expression = f"{render_expr(decorator, c.boxed, indent)}({expression})"
+
         return self._assign_name(node.name, expression)
