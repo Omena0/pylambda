@@ -12,7 +12,8 @@ class StatementCompiler:
         self.compiler = compiler
 
     def block(self, statements: list[ast.stmt], indent: int = 4,
-              arguments: set[str] | None = None, tuple_result: bool = True) -> str:
+              arguments: set[str] | None = None, tuple_result: bool = True,
+              flatten: bool = False) -> str:
         from .analysis import boxed_names
 
         previous_boxed = self.compiler.boxed
@@ -28,21 +29,11 @@ class StatementCompiler:
         for statement in statements:
             expression = self.statement(statement, indent)
             if expression:
-                if (
-                    isinstance(statement, (ast.FunctionDef, ast.For, ast.While, ast.With, ast.Try, ast.ClassDef, ast.Import, ast.ImportFrom))
-                    and not (
-                        isinstance(statement, ast.Try)
-                        and len(statement.handlers) == 1
-                        and not statement.orelse
-                        and not statement.finalbody
-                    )
-                ):
-                    source_line = self.compiler.source_line(statement)
-                    if source_line:
-                        expression = f"#! {source_line}\n{pad}{expression}"
                 expressions.append(expression)
 
         self.compiler.boxed = previous_boxed
+        if flatten:
+            return ",\n".join(pad + line for line in expressions) + ("," if expressions else "")
         if not expressions:
             return "()"
         if len(expressions) == 1:
@@ -124,8 +115,26 @@ class StatementCompiler:
             if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 return self._assign_name(node.targets[0].id, value)
 
-            # Ignore dead names in simple tuple assignments. This is safe for
-            # indexable RHS values and keeps unused unpack targets out of output.
+            # Keep common attribute/subscript assignments readable without
+            # introducing temporary object, index, and value variables.
+            if len(node.targets) == 1:
+                target = node.targets[0]
+                if (
+                    isinstance(target, ast.Attribute)
+                    and isinstance(target.value, ast.Name)
+                    and isinstance(node.value, (ast.Name, ast.Constant))
+                ):
+                    return f"setattr({target.value.id}, {target.attr!r}, {value})"
+                if (
+                    isinstance(target, ast.Subscript)
+                    and isinstance(target.value, ast.Name)
+                    and isinstance(target.slice, (ast.Name, ast.Constant))
+                    and isinstance(node.value, (ast.Name, ast.Constant))
+                ):
+                    key = render_expr(target.slice, c.boxed, indent)
+                    return f"{target.value.id}.__setitem__({key}, {value})"
+
+            # Ignore dead names only for fixed-size, indexable RHS values.
             target = node.targets[0] if len(node.targets) == 1 else None
             value_is_fixed_pair = (
                 isinstance(node.value, ast.Call)
@@ -226,14 +235,18 @@ class StatementCompiler:
                 raise c.error(node, "async for is not supported")
             helper = c.helper("For")
             iterable = render_expr(node.iter, c.boxed, indent)
-            param = c.temp("item")
-            if isinstance(node.target, ast.Name):
-                target_name = node.target.id
-                assignment = self._assign_name(target_name, param)
+            if isinstance(node.target, ast.Name) and node.target.id not in c.boxed:
+                param = node.target.id
+                callback_body = self.block(node.body, indent + 8)
             else:
-                assignment = ", ".join(self._unpack(node.target, param, indent + 8))
-            body = self.block(node.body, indent + 8)
-            callback = f"lambda {param}: ({assignment}, {body})"
+                param = c.temp("item")
+                if isinstance(node.target, ast.Name):
+                    assignment = self._assign_name(node.target.id, param)
+                else:
+                    assignment = ", ".join(self._unpack(node.target, param, indent + 8))
+                body = self.block(node.body, indent + 8)
+                callback_body = f"({assignment}, {body})"
+            callback = f"lambda {param}: {callback_body}"
             loop = f"{helper}({iterable})({callback})"
             if node.orelse:
                 loop = f"({loop} and {self.block(node.orelse, indent + 4)})"
@@ -298,6 +311,8 @@ class StatementCompiler:
                 import_expr = (f"__import__({module!r}, fromlist=['*'])" if alias.asname
                                else f"__import__({module!r})")
                 parts.append(self._assign_name(name, import_expr))
+            if len(parts) == 1:
+                return parts[0]
             return "(" + ", ".join(parts) + ")"
 
         if isinstance(node, ast.ImportFrom):
@@ -311,11 +326,14 @@ class StatementCompiler:
             if any(alias.name == "*" for alias in node.names):
                 raise c.error(node, "star imports are not supported")
             module = node.module or ""
-            temp = c.temp("module")
-            parts = [f"{temp} := __import__({module!r}, fromlist={[a.name for a in node.names]!r})"]
+            imported_names = [alias.name for alias in node.names]
+            parts = []
             for alias in node.names:
                 name = alias.asname or alias.name
-                parts.append(self._assign_name(name, f"getattr({temp}, {alias.name!r})"))
+                imported = f"getattr(__import__({module!r}, fromlist={imported_names!r}), {alias.name!r})"
+                parts.append(self._assign_name(name, imported))
+            if len(parts) == 1:
+                return parts[0]
             return "(" + ", ".join(parts) + ")"
 
         if isinstance(node, ast.ClassDef):
@@ -486,17 +504,38 @@ class StatementCompiler:
         c = self.compiler
         helper = c.helper("With")
         if not items:
-            return self.block(body, indent + 4)
+            return self.block(body, indent)
         item, *rest = items
         manager = render_expr(item.context_expr, c.boxed, indent)
-        value = c.temp("entered")
-        rest_body = self._with(rest, body, indent + 4) if rest else self.block(body, indent + 8)
-        if item.optional_vars is None:
-            callback = f"lambda {value}: {rest_body}"
+        target = item.optional_vars
+
+        if target is None:
+            parameter = "_" if "_" not in c.loaded_names else c.temp("entered")
+            prefix = None
+        elif isinstance(target, ast.Name) and target.id not in c.boxed:
+            parameter = target.id
+            prefix = None
         else:
-            assign = ", ".join(self._unpack(item.optional_vars, value, indent + 8))
-            callback = f"lambda {value}: ({assign}, {rest_body})"
-        return f"{helper}({manager})({callback})"
+            parameter = "_" if "_" not in c.loaded_names else c.temp("entered")
+            if isinstance(target, ast.Name):
+                prefix = self._assign_name(target.id, parameter)
+            else:
+                prefix = ", ".join(self._unpack(target, parameter, indent + 8))
+
+        rest_body = (
+            self._with(rest, body, indent + 4)
+            if rest else self.block(body, indent + 4)
+        )
+        callback_body = (
+            f"({prefix}, {rest_body})" if prefix is not None else rest_body
+        )
+        callback_indent = " " * (indent + 4)
+        closing_indent = " " * indent
+        return (
+            f"{helper}({manager})(\n"
+            + callback_indent + f"lambda {parameter}: {callback_body}\n"
+            + closing_indent + ")"
+        )
 
     def _try(self, node: ast.Try, indent: int) -> str:
         c = self.compiler
@@ -511,16 +550,10 @@ class StatementCompiler:
             )
             handler_body = f"lambda {parameter}: {self.block(handler.body, indent + 8)}"
             helper = c.helper("Except")
-            handler_line = c.source_line(handler)
-            try_line = c.source_line(node)
-            handler_comment = f"        #! {handler_line}\n" if handler_line else ""
-            try_comment = f"        #! {try_line}\n" if try_line else ""
             return (
                 f"{helper}(\n"
-                + handler_comment
                 + f"            {handler_body}, {exception}\n"
                 + "        )(\n"
-                + try_comment
                 + f"            {body}\n"
                 + "        )()"
             )
