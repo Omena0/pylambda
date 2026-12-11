@@ -12,7 +12,7 @@ class StatementCompiler:
         self.compiler = compiler
 
     def block(self, statements: list[ast.stmt], indent: int = 4,
-              arguments: set[str] | None = None) -> str:
+              arguments: set[str] | None = None, tuple_result: bool = True) -> str:
         from .analysis import boxed_names
 
         previous_boxed = self.compiler.boxed
@@ -28,7 +28,7 @@ class StatementCompiler:
         for statement in statements:
             expression = self.statement(statement, indent)
             if expression:
-                if indent == 4 and isinstance(statement, (ast.FunctionDef, ast.For, ast.While, ast.With, ast.Try, ast.ClassDef, ast.Import, ast.ImportFrom)):
+                if isinstance(statement, (ast.FunctionDef, ast.For, ast.While, ast.With, ast.Try, ast.ClassDef, ast.Import, ast.ImportFrom)):
                     source_line = self.compiler.source_line(statement)
                     if source_line:
                         expression = f"#! {source_line}\n{pad}{expression}"
@@ -38,7 +38,9 @@ class StatementCompiler:
         if not expressions:
             return "()"
         if len(expressions) == 1:
-            return f"({expressions[0]},)"
+            if tuple_result:
+                return f"({expressions[0]},)"
+            return "(\n" + pad + expressions[0] + "\n" + " " * indent + ")"
         return "(\n" + ",\n".join(pad + line for line in expressions) + ",\n" + " " * indent + ")"
 
     @staticmethod
@@ -104,13 +106,38 @@ class StatementCompiler:
 
         if isinstance(node, ast.Assign):
             value = render_expr(node.value, c.boxed, indent)
-            temp = c.temp("value")
-            parts = [f"{temp} := {value}"]
             for target in node.targets:
                 try:
                     c.types.assign_target(target, node.value)
                 except TypeError as error:
                     raise c.error(node, str(error))
+
+            # Simple-name assignment is already an expression.
+            if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                return self._assign_name(node.targets[0].id, value)
+
+            # Ignore dead names in simple tuple assignments. This is safe for
+            # indexable RHS values and keeps unused unpack targets out of output.
+            if (
+                len(node.targets) == 1
+                and isinstance(node.targets[0], (ast.Tuple, ast.List))
+                and all(isinstance(item, ast.Name) for item in node.targets[0].elts)
+                and node.targets[0].elts
+                and any(item.id not in c.loaded_names for item in node.targets[0].elts)
+            ):
+                live = [
+                    (index, item) for index, item in enumerate(node.targets[0].elts)
+                    if item.id in c.loaded_names
+                ]
+                if not live:
+                    return value
+                if len(live) == 1:
+                    index, item = live[0]
+                    return self._assign_name(item.id, f"{value}[{index}]")
+
+            temp = c.temp("value")
+            parts = [f"{temp} := {value}"]
+            for target in node.targets:
                 parts.extend(self._unpack(target, temp, indent))
             return "(" + ", ".join(parts) + ")"
 
@@ -133,7 +160,11 @@ class StatementCompiler:
                     c.types.assign(node.target.id, inferred, node)
                 except TypeError as error:
                     raise c.error(node, str(error))
-            parts = self._target(node.target, value, indent)
+            parts = (
+                [self._assign_name(node.target.id, value)]
+                if isinstance(node.target, ast.Name)
+                else self._target(node.target, value, indent)
+            )
             if node.simple and isinstance(node.target, ast.Name) and c.function_depth == 0:
                 parts.append(f"globals().setdefault('__annotations__', {{}}).__setitem__({node.target.id!r}, {annotation})")
             return "(" + ", ".join(parts) + ")"
@@ -285,7 +316,8 @@ class StatementCompiler:
 
     def _function(self, node: ast.FunctionDef, indent: int, bind: bool = True) -> str:
         c = self.compiler
-        helper = c.helper("Function")
+        has_explicit_return = bool(self._returns(node.body))
+        helper = c.helper("Function") if has_explicit_return else None
         args = node.args
         positional = [arg.arg for arg in args.posonlyargs + args.args]
         defaults = list(args.defaults)
@@ -344,7 +376,11 @@ class StatementCompiler:
             raise c.error(node, f"no binding for nonlocal '{name}' found")
         c.function_depth += 1
         try:
-            body = self.block(node.body, indent + 8, arguments=arg_names)
+            body = self.block(node.body, indent + 8, arguments=arg_names, tuple_result=False)
+        if not has_explicit_return and not (
+            len(node.body) == 1 and isinstance(node.body[0], (ast.With, ast.Pass))
+        ):
+            body = f"({body}, None)[-1]"
         finally:
             c.function_depth -= 1
         c.boxed = previous
@@ -356,11 +392,11 @@ class StatementCompiler:
                 if not c.types.annotation_matches(inferred, node.returns):
                     raise c.error(returned, f"return has type {c.type_name(inferred)}, expected {ast.unparse(node.returns)}")
         c.types = previous_types
+        function_lambda = f"lambda {', '.join(rendered)}: {body}"
         expression = (
-            f"{helper}(\n"
-            + " " * (indent + 8) + f"lambda {', '.join(rendered)}: {body},\n"
-            + " " * (indent + 8) + f"{node.name!r}\n"
-            + " " * (indent + 4) + ")"
+            f"{helper}({function_lambda}, {node.name!r})"
+            if helper is not None
+            else function_lambda
         )
         if node.decorator_list:
             for decorator in reversed(node.decorator_list):
@@ -443,8 +479,32 @@ class StatementCompiler:
 
     def _try(self, node: ast.Try, indent: int) -> str:
         c = self.compiler
+        body = f"lambda: {self.block(node.body, indent + 8, tuple_result=False)}"
+
+        # Keep a simple single-handler try/except close to the source syntax.
+        if len(node.handlers) == 1 and not node.orelse and not node.finalbody:
+            handler = node.handlers[0]
+            exception = "BaseException" if handler.type is None else render_expr(handler.type, c.boxed, indent)
+            parameter = handler.name or (
+                "exc" if "exc" not in c._reserved else c.temp("exception")
+            )
+            handler_body = f"lambda {parameter}: {self.block(handler.body, indent + 8)}"
+            helper = c.helper("Except")
+            handler_line = c.source_line(handler)
+            try_line = c.source_line(node)
+            handler_comment = f"        #! {handler_line}\n" if handler_line else ""
+            try_comment = f"        #! {try_line}\n" if try_line else ""
+            return (
+                f"{helper}(\n"
+                + handler_comment
+                + f"            {handler_body}, {exception}\n"
+                + "        )(\n"
+                + try_comment
+                + f"            {body}\n"
+                + "        )()"
+            )
+
         helper = c.helper("Try")
-        body = f"lambda: {self.block(node.body, indent + 8)}"
         handlers: list[str] = []
         for handler in node.handlers:
             exception = "BaseException" if handler.type is None else render_expr(handler.type, c.boxed, indent)

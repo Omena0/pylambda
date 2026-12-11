@@ -47,6 +47,37 @@ first, *middle, last = (value for value in range(5))
 print(first, middle, last)
 """), "0 [1, 2, 3] 4\n")
 
+    def test_generated_names_stay_readable(self) -> None:
+        source = """
+import socket
+
+def handle(client):
+    with client:
+        request = client.recv(4096).decode()
+        path = request.split(" ")[1] if request else "/"
+        body = f"Hello from {path}!".encode()
+        client.sendall(body)
+
+try:
+    while True:
+        client, address = server.accept()
+        handle(client)
+except KeyboardInterrupt:
+    print("Exiting")
+"""
+        output = Compiler("in.py").compile(source)
+        self.assertIn("socket := __import__('socket')", output)
+        self.assertIn("handle := lambda client:", output)
+        self.assertIn("With := runtime.With", output)
+        self.assertIn("While := runtime.While", output)
+        self.assertIn("Except := runtime.Except", output)
+        self.assertIn("client := server.accept()[0]", output)
+        self.assertNotIn("address :=", output)
+        self.assertNotIn("__pl_value_", output)
+        self.assertNotIn("__pl_function_", output)
+        self.assertNotIn("__pl_with_", output)
+        self.assertNotIn("__pl_while_", output)
+
     def test_assignments_conditionals_and_functions(self) -> None:
         self.assertEqual(self.execute("""
 x = 2
@@ -194,7 +225,7 @@ print(next_count(count))
     def test_user_names_do_not_collide_with_helpers(self) -> None:
         output = Compiler().compile("For = 3\ndef f():\n    return For\nfor index in range(0):\n    pass\nprint(f())\n")
         self.assertIn("__pl_for_", output)
-        self.assertIn("For := __pl_value_", output)
+        self.assertIn("For := 3", output)
         namespace: dict[str, object] = {}
         with redirect_stdout(StringIO()):
             exec(output, namespace, namespace)

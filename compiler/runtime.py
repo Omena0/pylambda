@@ -72,11 +72,12 @@ def While(condition: Callable[[], Any]) -> Callable[[Callable[[], Any]], bool]:
     return run
 
 
-def With(manager: Any) -> Callable[[Callable[[Any], Any]], Any]:
-    def run(function: Callable[[Any], Any]) -> Any:
+def With(manager: Any) -> Callable[[Callable[[Any], Any]], None]:
+    """Run a with-body callback and preserve Python's statement return value."""
+    def run(function: Callable[[Any], Any]) -> None:
         value = manager.__enter__()
         try:
-            result = function(value)
+            function(value)
         except (_ReturnSignal, _BreakSignal, _ContinueSignal):
             manager.__exit__(None, None, None)
             raise
@@ -87,8 +88,23 @@ def With(manager: Any) -> Callable[[Callable[[Any], Any]], Any]:
             raise
         else:
             manager.__exit__(None, None, None)
-            return result
     return run
+
+
+def Except(
+    handler: Callable[[BaseException], Any],
+    exception: type[BaseException] = BaseException,
+) -> Callable[[Callable[[], Any]], Callable[[], Any]]:
+    """Build the compact, single-handler try/except expression."""
+    def decorate(function: Callable[[], Any]) -> Callable[[], Any]:
+        @wraps(function)
+        def run() -> Any:
+            try:
+                return function()
+            except exception as error:
+                return handler(error)
+        return run
+    return decorate
 
 
 def Try(body: Callable[[], Any],
