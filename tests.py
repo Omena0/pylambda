@@ -1,4 +1,5 @@
 from compiler import Compiler
+import traceback
 import os
 
 any_failed = False
@@ -13,7 +14,8 @@ for file in os.listdir('tests'):
 
     try:
         result = exec(compiled)
-    except AssertionError:
+    except:
+        traceback.print_exc()
         print(f'Test failed: {file}')
         any_failed = True
 
