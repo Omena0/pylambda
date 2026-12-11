@@ -9,7 +9,7 @@ from keyword import iskeyword
 from pathlib import Path
 import sys
 
-from compiler import Compiler
+from . import Compiler
 
 
 class _GeneratedNameObfuscator(ast.NodeTransformer):

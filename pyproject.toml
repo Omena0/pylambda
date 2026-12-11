@@ -9,10 +9,11 @@ description = "Compile Python into a nested lambda/tuple expression"
 requires-python = ">=3.10"
 
 [project.scripts]
-pylambda = "pylambda.cli:main"
+pylambda = "compiler.cli:main"
 
 [tool.setuptools]
-packages = ["pylambda", "compiler"]
+packages = ["compiler"]
+py-modules = ["pylambda"]
 
 [tool.pyright]
 typeCheckingMode = "basic"

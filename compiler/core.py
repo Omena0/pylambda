@@ -56,7 +56,7 @@ class Compiler:
             names = sorted(self.used)
             imports = ", ".join(repr(name) for name in names)
             runtime_alias = self.temp("runtime")
-            header.append(f"    {runtime_alias} := __import__('pylambda.runtime', fromlist=[{imports}]),")
+            header.append(f"    {runtime_alias} := __import__('compiler.runtime', fromlist=[{imports}]),")
             for name in names:
                 header.append(f"    {self._helper_aliases[name]} := {runtime_alias}.{name},")
         header.extend(["", "    ## User program", "    " + body, ")"])

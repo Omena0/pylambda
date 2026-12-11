@@ -8,7 +8,7 @@ execute Python source strings to emulate statements.
 
 ## Usage
 
-Run the module directly:
+Run directly from a checkout:
 
     python -m pylambda in.py [out.py] [--minify] [--obfuscate]
 
@@ -22,24 +22,29 @@ The minify option strips comments and compresses the expression using Python's
 AST unparser. Obfuscate implies minify and renames compiler-generated
 helper/temporary identifiers; it deliberately leaves user identifiers intact.
 
-Generated files import only the helpers they use from pylambda.runtime. Install
+Generated files import only the helpers they use from compiler.runtime. Install
 PyLambda in the environment where the generated file will run.
 
 ## Compiler layout
 
-- compiler/core.py coordinates parsing, validation, feature tracking, and the outer-tuple layout.
-- compiler/statements.py lowers statement nodes directly into expressions.
-- compiler/expressions.py handles expression rendering and boxed-name loads.
-- compiler/analysis.py performs callback-scope and conservative type analysis.
-- pylambda/runtime.py contains non-local control-flow and context helpers.
-- pocs/ contains standalone runtime proofs of concept.
+All compiler implementation and runtime code lives in the single compiler/
+package:
+
+- core.py coordinates parsing, validation, feature tracking, and outer-tuple layout.
+- statements.py lowers statement nodes directly into expressions.
+- expressions.py handles expression rendering and boxed-name loads.
+- analysis.py performs callback-scope and conservative type analysis.
+- runtime.py contains non-local control-flow and context helpers.
+- cli.py implements the command line interface.
+
+The small top-level pylambda.py file only delegates python -m pylambda to
+compiler.cli; it contains no compiler implementation.
 
 The compiler uses ordinary closure cells for read-only lexical captures. A
 mutable one-element list is introduced only when a binding must be shared
-between a generated callback and its enclosing block (for example, a variable
-written in a loop and read afterward). Global and nonlocal declarations are
-handled explicitly; a nonlocal declaration without an enclosing binding is a
-compile-time error.
+between a generated callback and its enclosing block. Global and nonlocal
+declarations are handled explicitly; a nonlocal declaration without an
+enclosing binding is a compile-time error.
 
 ## Supported syntax
 
