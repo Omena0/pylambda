@@ -55,10 +55,10 @@ assert "exec(compiled, env, env)" in Path("tests.py").read_text(encoding="utf-8"
 
 namespace = {}
 scope_source = Compiler("scope.py").compile(
-    "import math\\n"
-    "def root():\\n"
-    "    return math.sqrt(81)\\n"
-    "assert root() == 9\\n"
+    "import math\n"
+    "def root():\n"
+    "    return math.sqrt(81)\n"
+    "assert root() == 9\n"
 )
 exec(scope_source, namespace, namespace)
 
@@ -69,7 +69,7 @@ assert "((Continue(),) if" not in poc_runner
 assert "(Continue() if not file.endswith('.py') else None)" in poc_runner
 
 try_output = Compiler("format_try.py").compile(
-    "try:\\n    work()\\nexcept:\\n    recover()\\n"
+    "try:\n    work()\nexcept:\n    recover()\n"
 )
-assert "\\n    if isinstance(" in try_output
+assert "\n    if isinstance(" in try_output
 assert max(map(len, try_output.splitlines())) < 140
