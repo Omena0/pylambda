@@ -38,7 +38,7 @@
     os := __import__('os'),
     any_failed.__setitem__(0, False),
     For(os.listdir('tests'))(lambda file: (
-            ((Continue(),) if not file.endswith('.py') else ()),
+            (Continue() if not file.endswith('.py') else None),
             path := os.path.join('tests', file),
             src := open(path).read(),
             compiled := Compiler(file).compile(src),
