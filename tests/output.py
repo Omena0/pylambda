@@ -53,6 +53,15 @@ assert Compiler("out.py").compile(reference) == reference
 assert Path("out4.py").read_text(encoding="utf-8") == reference
 assert "exec(compiled, env, env)" in Path("tests.py").read_text(encoding="utf-8")
 
+namespace = {}
+scope_source = Compiler("scope.py").compile(
+    "import math\\n"
+    "def root():\\n"
+    "    return math.sqrt(81)\\n"
+    "assert root() == 9\\n"
+)
+exec(scope_source, namespace, namespace)
+
 poc_runner = Compiler("poc_tests.py").compile(
     Path("poc_tests.py").read_text(encoding="utf-8")
 )
