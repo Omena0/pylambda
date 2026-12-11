@@ -1,5 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pylambda"
+version = "0.1.0"
+description = "Compile Python into a nested lambda/tuple expression"
+requires-python = ">=3.10"
+
+[project.scripts]
+pylambda = "pylambda.cli:main"
+
+[tool.setuptools]
+packages = ["pylambda", "compiler"]
+
 [tool.pyright]
 typeCheckingMode = "basic"
-pythonVersion = "3.15"
-
+pythonVersion = "3.10"
 reportUnusedExpression = false
