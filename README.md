@@ -27,6 +27,9 @@ the same dictionary for both namespaces so generated lambdas can resolve module
 bindings:
 
 ```python
+from compiler import Compiler
+
+source = open("input.py").read()
 namespace = {}
 exec(Compiler("input.py").compile(source), namespace, namespace)
 ```
