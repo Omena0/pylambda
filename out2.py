@@ -51,5 +51,5 @@
                     exec(compiled, env, env)
                 ), __pl_try_succeeded_1.__setitem__(0, True))[-1])(), None),
         )),
-    ((print('All tests pass.'),) if not any_failed[0] else ()),
+    (print('All tests pass.') if not any_failed[0] else None),
 )
