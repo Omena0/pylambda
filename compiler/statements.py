@@ -28,7 +28,15 @@ class StatementCompiler:
         for statement in statements:
             expression = self.statement(statement, indent)
             if expression:
-                if isinstance(statement, (ast.FunctionDef, ast.For, ast.While, ast.With, ast.Try, ast.ClassDef, ast.Import, ast.ImportFrom)):
+                if (
+                    isinstance(statement, (ast.FunctionDef, ast.For, ast.While, ast.With, ast.Try, ast.ClassDef, ast.Import, ast.ImportFrom))
+                    and not (
+                        isinstance(statement, ast.Try)
+                        and len(statement.handlers) == 1
+                        and not statement.orelse
+                        and not statement.finalbody
+                    )
+                ):
                     source_line = self.compiler.source_line(statement)
                     if source_line:
                         expression = f"#! {source_line}\n{pad}{expression}"
