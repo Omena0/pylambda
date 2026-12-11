@@ -521,7 +521,7 @@ class StatementCompiler:
         c.function_depth += 1
 
         try:
-            body = self.block(node.body, indent + 8, arguments=arg_names, tuple_result=False)
+            body = self.block(node.body, indent + 4, arguments=arg_names, tuple_result=False)
             if not has_explicit_return and not (
                 len(node.body) == 1 and isinstance(node.body[0], (ast.With, ast.Pass))
             ):
@@ -666,15 +666,14 @@ class StatementCompiler:
 
         rest_body = (
             self._with(rest, body, indent + 4)
-            if rest else self.block(body, indent + 4)
+            if rest else self.block(body, indent + 8)
         )
 
         callback_body = (
             f"({prefix}, {rest_body})" if prefix is not None else rest_body
         )
-
-        closing_indent = " " * indent
-        callback_indent = " " * (indent + 4)
+        callback_indent = " " * (indent + 8)
+        closing_indent = " " * (indent + 4)
 
         return (
             f"{helper}({manager})(\n{callback_indent}"
@@ -704,11 +703,11 @@ class StatementCompiler:
             handler_comment = f"        #! {handler_line}\n" if handler_line else ""
 
             return (
-                f"{helper}(\n{handler_comment}"
-                + f"            {handler_body}, {exception}\n"
-                + "        )(\n"
-                + f"            {body}\n"
-                + "        )()"
+                f"{helper}(\n"
+                + " " * (indent + 8) + f"{handler_body}, {exception}\n"
+                + " " * (indent + 4) + ")(\n"
+                + " " * (indent + 8) + f"{body}\n"
+                + " " * (indent + 4) + ")()"
             )
 
         helper = c.helper("Try")
