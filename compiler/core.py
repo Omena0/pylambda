@@ -192,6 +192,18 @@ class Compiler:
 
         return self._runtime_aliases[name]
 
+    def temp(self, stem: str) -> str:
+        """Create a unique internal name that cannot shadow a source binding."""
+        self._temp_index += 1
+        candidate = f"__pl_{stem}_{self._temp_index}"
+
+        while keyword.iskeyword(candidate) or candidate in self._reserved:
+            self._temp_index += 1
+            candidate = f"__pl_{stem}_{self._temp_index}"
+
+        self._reserved.add(candidate)
+        return candidate
+
     def runtime_entries(self) -> list[str]:
         """Render only the inline lambda runtime definitions this program needs."""
         dependencies = {
