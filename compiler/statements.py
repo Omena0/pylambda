@@ -812,6 +812,21 @@ class StatementCompiler:
 
         if node.handlers:
             error_name = c.temp("exception")
+
+            def indent_expression(expression: str, amount: int) -> str:
+                prefix = " " * amount
+                return "\n".join(prefix + line for line in expression.splitlines())
+
+            def conditional(yes: str, condition: str, no: str) -> str:
+                return (
+                    "(\n"
+                    + indent_expression(yes, 4) + "\n"
+                    + "    if " + condition + "\n"
+                    + "    else\n"
+                    + indent_expression(no, 4) + "\n"
+                    + ")"
+                )
+
             dispatch = f"(_ for _ in ()).throw({error_name})"
 
             for handler in reversed(node.handlers):
@@ -821,18 +836,16 @@ class StatementCompiler:
                     else render_expr(handler.type, c.boxed, indent)
                 )
                 parameter = handler.name or c.temp("exception")
-                handler_body = self.block(handler.body, indent + 8)
+                handler_body = self.block(handler.body, indent=0)
                 handler_call = (
-                    f"(lambda {parameter}: ({handler_body}, True)[-1])({error_name})"
+                    f"(lambda {parameter}: (\n"
+                    + indent_expression(f"({handler_body}, True)[-1]", 8)
+                    + "\n    ))(" + error_name + ")"
                 )
-                dispatch = (
-                    "(\n"
-                    + " " * (indent + 12) + handler_call + "\n"
-                    + " " * (indent + 8) + f"if isinstance({error_name}, {exception})\n"
-                    + " " * (indent + 8) + "else\n"
-                    + " " * (indent + 12)
-                    + dispatch.replace("\n", "\n" + " " * (indent + 12)) + "\n"
-                    + " " * (indent + 8) + ")"
+                dispatch = conditional(
+                    handler_call,
+                    f"isinstance({error_name}, {exception})",
+                    dispatch,
                 )
 
             # Return/break/continue are implementation signals, not Python
@@ -850,24 +863,20 @@ class StatementCompiler:
 
             if signals:
                 signal_tuple = "(" + ", ".join(signals) + ("," if len(signals) == 1 else "") + ")"
-                dispatch = (
-                    "(\n"
-                    + " " * (indent + 12)
-                    + f"(_ for _ in ()).throw({error_name})\n"
-                    + " " * (indent + 8)
-                    + f"if isinstance({error_name}, {signal_tuple})\n"
-                    + " " * (indent + 8) + "else\n"
-                    + " " * (indent + 12)
-                    + dispatch.replace("\n", "\n" + " " * (indent + 12)) + "\n"
-                    + " " * (indent + 8) + ")"
+                dispatch = conditional(
+                    f"(_ for _ in ()).throw({error_name})",
+                    f"isinstance({error_name}, {signal_tuple})",
+                    dispatch,
                 )
 
+            handler_callback = (
+                f"lambda {error_name}: (\n"
+                + indent_expression(dispatch, indent + 12) + "\n"
+                + " " * (indent + 8) + ")"
+            )
             protected_call = (
                 f"{except_helper}(\n"
-                + " " * (indent + 8) + f"lambda {error_name}: (\n"
-                + " " * (indent + 12)
-                + dispatch.replace("\n", "\n" + " " * (indent + 12)) + "\n"
-                + " " * (indent + 8) + "),\n"
+                + " " * (indent + 8) + handler_callback + ",\n"
                 + " " * (indent + 8) + "BaseException\n"
                 + " " * (indent + 4) + ")(\n"
                 + " " * (indent + 8) + protected_call + "\n"
