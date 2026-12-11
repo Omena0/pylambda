@@ -6,38 +6,32 @@
     For := runtime.For,
 
     ## User program start
-    (
-        #! from io import StringIO
-        (__pl_module_1 := __import__('io', fromlist=['StringIO']), StringIO := getattr(__pl_module_1, 'StringIO')),
-        #! import sys
-        (sys := __import__('sys')),
-        #! import os
-        (os := __import__('os')),
-        log := {},
-        #! for file in os.listdir('pocs'):
-        For(os.listdir('pocs'))(lambda __pl_item_2: (file := __pl_item_2, (
-                ((Continue(),) if not file.endswith('.py') else ()),
-                path := os.path.join('pocs', file),
-                src := open(path).read().split('\n', 1)[1],
-                env := globals().copy(),
-                poc := eval(src, env, env),
-                code := f'({poc[-2]})',
-                expect := '\n'.join([i.lstrip(' ') for i in poc[-1].strip().splitlines()]),
-                old := sys.stdout,
-                new := StringIO(),
-                (__pl_value_3 := new, __pl_object_4 := sys, setattr(__pl_object_4, 'stdout', __pl_value_3)),
-                exec(code, env, env),
-                new.seek(0),
-                output := new.read().strip(),
-                (__pl_value_5 := old, __pl_object_6 := sys, setattr(__pl_object_6, 'stdout', __pl_value_5)),
-                passes := output == expect,
-                ((
-                    print('Failed.'),
-                    print(f'output={output!r}'),
-                    print(f'expect={expect!r}'),
-                ) if not passes else ()),
-                (__pl_value_7 := passes, __pl_object_8 := log, __pl_index_9 := file, __pl_object_8.__setitem__(__pl_index_9, __pl_value_7)),
-            ))),
-        ((print('All tests pass'),) if all(log) else ()),
-    )
+        StringIO := getattr(__import__('io', fromlist=['StringIO']), 'StringIO'),
+    sys := __import__('sys'),
+    os := __import__('os'),
+    log := {},
+    For(os.listdir('pocs'))(lambda file: (
+            ((Continue(),) if not file.endswith('.py') else ()),
+            path := os.path.join('pocs', file),
+            src := open(path).read().split('\n', 1)[1],
+            env := globals().copy(),
+            poc := eval(src, env, env),
+            code := f'({poc[-2]})',
+            expect := '\n'.join([i.lstrip(' ') for i in poc[-1].strip().splitlines()]),
+            old := sys.stdout,
+            new := StringIO(),
+            setattr(sys, 'stdout', new),
+            exec(code, env, env),
+            new.seek(0),
+            output := new.read().strip(),
+            setattr(sys, 'stdout', old),
+            passes := output == expect,
+            ((
+                print('Failed.'),
+                print(f'output={output!r}'),
+                print(f'expect={expect!r}'),
+            ) if not passes else ()),
+            log.__setitem__(file, passes),
+        )),
+    ((print('All tests pass'),) if all(log) else ()),
 )
