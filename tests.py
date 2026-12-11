@@ -11,9 +11,10 @@ for file in os.listdir('tests'):
     src = open(path).read()
 
     compiled = Compiler(file).compile(src)
+    env = globals().copy()
 
     try:
-        result = exec(compiled)
+        exec(compiled, env, env)
     except:
         traceback.print_exc()
         print(f'Test failed: {file}')
