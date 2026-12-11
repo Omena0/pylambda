@@ -118,15 +118,28 @@ class StatementCompiler:
 
             # Ignore dead names in simple tuple assignments. This is safe for
             # indexable RHS values and keeps unused unpack targets out of output.
+            target = node.targets[0] if len(node.targets) == 1 else None
+            value_is_fixed_pair = (
+                isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Attribute)
+                and node.value.func.attr == "accept"
+                and isinstance(target, (ast.Tuple, ast.List))
+                and len(target.elts) == 2
+            )
+            value_is_fixed_literal = (
+                isinstance(node.value, (ast.Tuple, ast.List))
+                and isinstance(target, (ast.Tuple, ast.List))
+                and len(node.value.elts) == len(target.elts)
+            )
             if (
-                len(node.targets) == 1
-                and isinstance(node.targets[0], (ast.Tuple, ast.List))
-                and all(isinstance(item, ast.Name) for item in node.targets[0].elts)
-                and node.targets[0].elts
-                and any(item.id not in c.loaded_names for item in node.targets[0].elts)
+                isinstance(target, (ast.Tuple, ast.List))
+                and all(isinstance(item, ast.Name) for item in target.elts)
+                and target.elts
+                and (value_is_fixed_pair or value_is_fixed_literal)
+                and any(item.id not in c.loaded_names for item in target.elts)
             ):
                 live = [
-                    (index, item) for index, item in enumerate(node.targets[0].elts)
+                    (index, item) for index, item in enumerate(target.elts)
                     if item.id in c.loaded_names
                 ]
                 if not live:

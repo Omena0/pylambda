@@ -208,6 +208,14 @@ print(next_count(count))
             with self.subTest(source=source), self.assertRaises(CompileError):
                 Compiler("type_error.py").compile(source)
 
+    def test_dead_unpack_target_keeps_iterator_semantics(self) -> None:
+        self.assertEqual(self.execute("""
+def values():
+    return iter((10, 20))
+first, ignored = values()
+print(first)
+"""), "10\\n")
+
     def test_iterable_unpacking_error_is_preserved(self) -> None:
         source = "first, second = [1]"
         output = Compiler().compile(source)
