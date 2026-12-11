@@ -43,13 +43,40 @@
             src := open(path).read(),
             compiled := Compiler(file).compile(src),
             env := globals().copy(),
-            (__pl_try_succeeded_1 := [False], Except(lambda __pl_exception_2: ((_ for _ in ()).throw(__pl_exception_2) if isinstance(__pl_exception_2, (_Break, _Continue)) else ((lambda __pl_exception_3: ((
-                    traceback.print_exc(),
-                    print(f'Test failed: {file}'),
-                    any_failed.__setitem__(0, True),
-                ), True)[-1])(__pl_exception_2) if isinstance(__pl_exception_2, BaseException) else (_ for _ in ()).throw(__pl_exception_2))), BaseException)(lambda: ((
-                    exec(compiled, env, env)
-                ), __pl_try_succeeded_1.__setitem__(0, True))[-1])(), None),
+            (
+                __pl_try_succeeded_1 := [False],
+                Except(
+                    lambda __pl_exception_2: (
+                        (
+                            (_ for _ in ()).throw(__pl_exception_2)
+                            if isinstance(__pl_exception_2, (_Break, _Continue))
+                            else (
+                                (
+                                    lambda __pl_exception_3: (
+                                        (
+                                            traceback.print_exc(),
+                                            print(f'Test failed: {file}'),
+                                            any_failed.__setitem__(0, True),
+                                        ),
+                                        True
+                                    )[-1]
+                                )(__pl_exception_2)
+                                if isinstance(__pl_exception_2, BaseException)
+                                else (_ for _ in ()).throw(__pl_exception_2)
+                            )
+                        )
+                    ),
+                    BaseException
+                )(
+                    lambda: (
+                        (
+                            exec(compiled, env, env),
+                            __pl_try_succeeded_1.__setitem__(0, True)
+                        )[-1]
+                    )
+                )(),
+                None
+            ),
         )),
     (print('All tests pass.') if not any_failed[0] else None),
 )
