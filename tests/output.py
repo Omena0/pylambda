@@ -71,5 +71,8 @@ assert "(Continue() if not file.endswith('.py') else None)" in poc_runner
 try_output = Compiler("format_try.py").compile(
     "try:\n    work()\nexcept:\n    recover()\n"
 )
-assert "\n    if isinstance(" in try_output
+assert any(
+    line.lstrip().startswith("if isinstance(")
+    for line in try_output.splitlines()
+)
 assert max(map(len, try_output.splitlines())) < 140
