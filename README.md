@@ -22,6 +22,15 @@ The minify option strips comments and compresses the expression using Python's
 AST unparser. Obfuscate implies minify and renames compiler-generated
 helper/temporary identifiers; it deliberately leaves user identifiers intact.
 
+When executing compiled source with `exec()` from inside a function, provide
+the same dictionary for both namespaces so generated lambdas can resolve module
+bindings:
+
+```python
+namespace = {}
+exec(Compiler("input.py").compile(source), namespace, namespace)
+```
+
 Generated files contain inline lambda-based runtime expressions for only the
 features they use. They do not import a PyLambda runtime module.
 
