@@ -111,28 +111,34 @@ def Try(body: Callable[[], Any],
         handlers: tuple[tuple[type[BaseException], Callable[[BaseException], Any]], ...] = (),
         otherwise: Callable[[], Any] | None = None,
         final: Callable[[], Any] | None = None) -> Any:
+
     try:
         result = body()
     except (_ReturnSignal, _BreakSignal, _ContinueSignal):
         if final is not None:
             final()
         raise
+
     except BaseException as error:
         for exception, handler in handlers:
             if isinstance(error, exception):
                 try:
                     return handler(error)
+
                 finally:
                     if final is not None:
                         final()
+
         if final is not None:
             final()
         raise
+
     else:
         try:
             if otherwise is not None:
                 otherwise()
             return result
+
         finally:
             if final is not None:
                 final()
@@ -141,6 +147,7 @@ def Try(body: Callable[[], Any],
 def Raise(exception: BaseException, cause: BaseException | None = None) -> None:
     if cause is not None:
         raise exception from cause
+
     raise exception
 
 
@@ -152,6 +159,7 @@ def Assert(condition: Callable[[], Any], message: Any = None) -> None:
 def Class(name: str, bases: tuple[type, ...], namespace: dict[str, Any]) -> type:
     if not bases:
         bases = (object,)
+
     namespace.setdefault("__module__", "__main__")
     return type(name, bases, namespace)
 
@@ -159,17 +167,22 @@ def Class(name: str, bases: tuple[type, ...], namespace: dict[str, Any]) -> type
 def Unpack(iterable: Any, count: int, star_index: int = -1) -> tuple[Any, ...]:
     """Materialize and validate an iterable-unpacking operation."""
     values = list(iterable)
+
     if star_index < 0:
         if len(values) < count:
             raise ValueError(f"not enough values to unpack (expected {count}, got {len(values)})")
+
         if len(values) > count:
             raise ValueError(f"too many values to unpack (expected {count})")
+
         return tuple(values)
 
     before = star_index
     after = count - star_index - 1
     minimum = before + after
+
     if len(values) < minimum:
         raise ValueError(f"not enough values to unpack (expected at least {minimum}, got {len(values)})")
+
     end = len(values) - after if after else len(values)
     return tuple(values[:before] + [values[before:end]] + (values[end:] if after else []))

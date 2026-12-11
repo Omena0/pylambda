@@ -14,102 +14,138 @@ class StatementCompiler:
     def block(self, statements: list[ast.stmt], indent: int = 4,
               arguments: set[str] | None = None, tuple_result: bool = True,
               flatten: bool = False) -> str:
+
         from .analysis import boxed_names
 
         previous_boxed = self.compiler.boxed
+
         current_boxed = boxed_names(statements, arguments)
         current_boxed.difference_update(self.compiler.global_names | self.compiler.nonlocal_names)
+
         self.compiler.boxed = previous_boxed | current_boxed
+
         pad = " " * (indent + 4)
         expressions: list[str] = []
+
         for name in sorted(current_boxed):
             initial = name if arguments and name in arguments else "None"
             expressions.append(f"{name} := [{initial}]")
 
         for statement in statements:
             expression = self.statement(statement, indent)
+
             if isinstance(expression, list):
                 expressions.extend(expression)
+
             elif expression:
                 expressions.append(expression)
 
         self.compiler.boxed = previous_boxed
+
         if flatten:
             return ",\n".join(pad + line for line in expressions) + ("," if expressions else "")
+
         if not expressions:
             return "()"
+
         if len(expressions) == 1:
             if tuple_result:
                 return f"({expressions[0]},)"
+
             return "(\n" + pad + expressions[0] + "\n" + " " * indent + ")"
+
         return "(\n" + ",\n".join(pad + line for line in expressions) + ",\n" + " " * indent + ")"
 
     @staticmethod
     def _target_names(target: ast.expr) -> set[str]:
         if isinstance(target, ast.Name):
             return {target.id}
+
         if isinstance(target, (ast.Tuple, ast.List)):
             result: set[str] = set()
+
             for item in target.elts:
                 result.update(StatementCompiler._target_names(item))
+
             return result
+
         if isinstance(target, ast.Starred):
             return StatementCompiler._target_names(target.value)
+
         return set()
 
     def _assign_name(self, name: str, value: str) -> str:
         if name in self.compiler.global_names:
             return f"globals().__setitem__({name!r}, {value})"
+
         if name in self.compiler.boxed:
             return f"{name}.__setitem__(0, {value})"
+
         return f"{name} := {value}"
 
     def _target(self, target: ast.expr, value: str, indent: int) -> list[str]:
         """Emit assignment after the RHS has been evaluated exactly once."""
         temp = self.compiler.temp("value")
+
         result = [f"{temp} := {value}"]
         result.extend(self._unpack(target, temp, indent))
+
         return result
 
     def _unpack(self, target: ast.expr, value: str, indent: int) -> list[str]:
         if isinstance(target, ast.Name):
             return [self._assign_name(target.id, value)]
+
         if isinstance(target, (ast.Tuple, ast.List)):
             temp = self.compiler.temp("unpack")
             star_index = next((i for i, item in enumerate(target.elts) if isinstance(item, ast.Starred)), -1)
+
             unpack = self.compiler.helper("Unpack")
             result = [f"{temp} := {unpack}({value}, {len(target.elts)}, {star_index})"]
+
             for index, item in enumerate(target.elts):
                 slot = f"{temp}[{index}]"
+
                 if isinstance(item, ast.Starred):
                     result.extend(self._unpack(item.value, slot, indent))
+
                 else:
                     result.extend(self._unpack(item, slot, indent))
+
             return result
+
         if isinstance(target, ast.Starred):
             return self._unpack(target.value, value, indent)
+
         if isinstance(target, ast.Attribute):
             obj = self.compiler.temp("object")
+
             return [f"{obj} := {render_expr(target.value, self.compiler.boxed)}",
                     f"setattr({obj}, {target.attr!r}, {value})"]
+
         if isinstance(target, ast.Subscript):
             obj = self.compiler.temp("object")
             key = self.compiler.temp("index")
+
             return [f"{obj} := {render_expr(target.value, self.compiler.boxed)}",
                     f"{key} := {render_expr(target.slice, self.compiler.boxed)}",
                     f"{obj}.__setitem__({key}, {value})"]
+
         raise self.compiler.error(target, f"unsupported assignment target: {type(target).__name__}")
 
     def statement(self, node: ast.stmt, indent: int) -> str | list[str]:
         c = self.compiler
+
         if isinstance(node, ast.Expr):
             return render_expr(node.value, c.boxed, indent)
 
         if isinstance(node, ast.Assign):
             value = render_expr(node.value, c.boxed, indent)
+
             for target in node.targets:
                 try:
                     c.types.assign_target(target, node.value)
+
                 except TypeError as error:
                     raise c.error(node, str(error)) from error
 
@@ -121,18 +157,18 @@ class StatementCompiler:
             # introducing temporary object, index, and value variables.
             if len(node.targets) == 1:
                 target = node.targets[0]
-                if (
-                    isinstance(target, ast.Attribute)
-                    and isinstance(target.value, ast.Name)
-                    and isinstance(node.value, (ast.Name, ast.Constant))
-                ):
+
+                if (isinstance(target, ast.Attribute)
+                      and isinstance(target.value, ast.Name)
+                      and isinstance(node.value, (ast.Name, ast.Constant))
+                    ):
                     return f"setattr({target.value.id}, {target.attr!r}, {value})"
-                if (
-                    isinstance(target, ast.Subscript)
-                    and isinstance(target.value, ast.Name)
-                    and isinstance(target.slice, (ast.Name, ast.Constant))
-                    and isinstance(node.value, (ast.Name, ast.Constant))
-                ):
+
+                if (isinstance(target, ast.Subscript)
+                      and isinstance(target.value, ast.Name)
+                      and isinstance(target.slice, (ast.Name, ast.Constant))
+                      and isinstance(node.value, (ast.Name, ast.Constant))
+                    ):
                     key = render_expr(target.slice, c.boxed, indent)
                     return f"{target.value.id}.__setitem__({key}, {value})"
 
@@ -145,72 +181,93 @@ class StatementCompiler:
                 and isinstance(target, (ast.Tuple, ast.List))
                 and len(target.elts) == 2
             )
+
             value_is_fixed_literal = (
                 isinstance(node.value, (ast.Tuple, ast.List))
                 and isinstance(target, (ast.Tuple, ast.List))
                 and len(node.value.elts) == len(target.elts)
             )
+
             if (
-                isinstance(target, (ast.Tuple, ast.List))
-                and all(isinstance(item, ast.Name) for item in target.elts)
-                and target.elts
-                and (value_is_fixed_pair or value_is_fixed_literal)
-                and any(item.id not in c.loaded_names for item in target.elts)
-            ):
+                    isinstance(target, (ast.Tuple, ast.List))
+                    and all(isinstance(item, ast.Name) for item in target.elts)
+                    and target.elts
+                    and (value_is_fixed_pair or value_is_fixed_literal)
+                    and any(item.id not in c.loaded_names for item in target.elts)
+                ):
                 live = [
                     (index, item) for index, item in enumerate(target.elts)
                     if item.id in c.loaded_names
                 ]
+
                 if not live:
                     return value
+
                 if len(live) == 1:
                     index, item = live[0]
                     return self._assign_name(item.id, f"{value}[{index}]")
 
             temp = c.temp("value")
             parts = [f"{temp} := {value}"]
+
             for target in node.targets:
                 parts.extend(self._unpack(target, temp, indent))
+
             return "(" + ", ".join(parts) + ")"
 
         if isinstance(node, ast.AnnAssign):
             annotation = (repr(ast.unparse(node.annotation)) if c.future_annotations
                           else ast.unparse(node.annotation))
+
             if node.value is None:
                 if node.simple and isinstance(node.target, ast.Name):
                     c.types.annotations[node.target.id] = node.annotation
+
                     if c.function_depth == 0:
                         return f"globals().setdefault('__annotations__', {{}}).setdefault({node.target.id!r}, {annotation})"
+
                 return "None"
+
             value = render_expr(node.value, c.boxed, indent)
             inferred = c.types.infer(node.value)
+
             if not c.types.annotation_matches(inferred, node.annotation):
                 raise c.error(node, f"incompatible assignment: inferred {c.type_name(inferred)}, expected {annotation}")
+
             if isinstance(node.target, ast.Name):
                 c.types.annotations[node.target.id] = node.annotation
+
                 try:
                     c.types.assign(node.target.id, inferred, node)
+
                 except TypeError as error:
                     raise c.error(node, str(error)) from error
+
             parts = (
                 [self._assign_name(node.target.id, value)]
                 if isinstance(node.target, ast.Name)
                 else self._target(node.target, value, indent)
             )
+
             if node.simple and isinstance(node.target, ast.Name) and c.function_depth == 0:
                 parts.append(f"globals().setdefault('__annotations__', {{}}).__setitem__({node.target.id!r}, {annotation})")
+
             return "(" + ", ".join(parts) + ")"
 
         if isinstance(node, ast.AugAssign):
             op = c.inplace_operator(node.op)
             right = render_expr(node.value, c.boxed, indent)
+
             if isinstance(node.target, ast.Name):
                 name = node.target.id
                 current = f"{name}[0]" if name in c.boxed else name
+
                 value_ast = ast.BinOp(left=ast.Name(id=name, ctx=ast.Load()), op=node.op, right=node.value)
                 inferred = c.types.infer(value_ast)
+
                 try:
                     c.types.assign(name, inferred, node)
+
                 except TypeError as error:
                     raise c.error(node, str(error)) from error
 
@@ -234,37 +291,50 @@ class StatementCompiler:
 
         if isinstance(node, ast.If):
             test = render_expr(node.test, c.boxed, indent)
+
             yes = self.block(node.body, indent + 4)
             no = self.block(node.orelse, indent + 4) if node.orelse else "()"
+
             return f"({yes} if {test} else {no})"
 
         if isinstance(node, (ast.For, ast.AsyncFor)):
             if isinstance(node, ast.AsyncFor):
                 raise c.error(node, "async for is not supported")
+
             helper = c.helper("For")
             iterable = render_expr(node.iter, c.boxed, indent)
+
             if isinstance(node.target, ast.Name) and node.target.id not in c.boxed:
                 param = node.target.id
                 callback_body = self.block(node.body, indent + 8)
+
             else:
                 param = c.temp("item")
+
                 if isinstance(node.target, ast.Name):
                     assignment = self._assign_name(node.target.id, param)
+
                 else:
                     assignment = ", ".join(self._unpack(node.target, param, indent + 8))
+
                 body = self.block(node.body, indent + 8)
                 callback_body = f"({assignment}, {body})"
+
             callback = f"lambda {param}: {callback_body}"
             loop = f"{helper}({iterable})({callback})"
+
             if node.orelse:
                 loop = f"({loop} and {self.block(node.orelse, indent + 4)})"
+
             return loop
 
         if isinstance(node, ast.While):
             helper = c.helper("While")
             condition = render_expr(node.test, c.boxed, indent)
+
             body = self.block(node.body, indent + 8)
             loop = f"{helper}(lambda: {condition})(lambda: {body})"
+
             if node.orelse:
                 loop = f"({loop} and {self.block(node.orelse, indent + 4)})"
             return loop
@@ -314,36 +384,41 @@ class StatementCompiler:
 
         if isinstance(node, ast.Import):
             parts = []
+
             for alias in node.names:
                 name = alias.asname or alias.name.split(".", 1)[0]
                 module = alias.name
+
                 import_expr = (f"__import__({module!r}, fromlist=['*'])" if alias.asname
                                else f"__import__({module!r})")
+
                 parts.append(self._assign_name(name, import_expr))
-            if len(parts) == 1:
-                return parts[0]
-            return parts
+            return parts[0] if len(parts) == 1 else parts
 
         if isinstance(node, ast.ImportFrom):
             if node.module == "__future__":
                 if any(alias.name == "annotations" for alias in node.names):
                     c.future_annotations = True
                     return "None"
+
                 raise c.error(node, "unsupported __future__ feature")
+
             if node.level:
                 raise c.error(node, "relative imports are not supported in generated standalone files")
+
             if any(alias.name == "*" for alias in node.names):
                 raise c.error(node, "star imports are not supported")
+
             module = node.module or ""
             imported_names = [alias.name for alias in node.names]
             parts = []
+
             for alias in node.names:
                 name = alias.asname or alias.name
                 imported = f"getattr(__import__({module!r}, fromlist={imported_names!r}), {alias.name!r})"
                 parts.append(self._assign_name(name, imported))
-            if len(parts) == 1:
-                return parts[0]
-            return parts
+
+            return parts[0] if len(parts) == 1 else parts
 
         if isinstance(node, ast.ClassDef):
             return self._class(node, indent)
@@ -386,7 +461,7 @@ class StatementCompiler:
                 rendered.append("/")
 
         if args.vararg:
-            rendered.append("*" + args.vararg.arg)
+            rendered.append(f"*{args.vararg.arg}")
 
         elif args.kwonlyargs:
             rendered.append("*")
@@ -394,11 +469,11 @@ class StatementCompiler:
         for arg, default in zip(args.kwonlyargs, args.kw_defaults):
             entry = arg.arg
             if default is not None:
-                entry += "=" + render_expr(default, c.boxed, indent)
+                entry += f"={render_expr(default, c.boxed, indent)}"
             rendered.append(entry)
 
         if args.kwarg:
-            rendered.append("**" + args.kwarg.arg)
+            rendered.append(f"**{args.kwarg.arg}")
 
         arg_names = set(positional)
         arg_names.update(arg.arg for arg in args.kwonlyargs)
@@ -504,7 +579,6 @@ class StatementCompiler:
             expression = f"({temp} := {expression}, setattr({temp}, '__annotations__', {rendered_annotations}), {temp})[-1]"
 
         return self._assign_name(node.name, expression) if bind else expression
-        return self._assign_name(node.name, expression) if bind else expression
 
     @staticmethod
     def _returns(statements: list[ast.stmt]) -> list[ast.Return]:
@@ -576,13 +650,17 @@ class StatementCompiler:
         if target is None:
             parameter = "_" if "_" not in c.loaded_names else c.temp("entered")
             prefix = None
+
         elif isinstance(target, ast.Name) and target.id not in c.boxed:
             parameter = target.id
             prefix = None
+
         else:
             parameter = "_" if "_" not in c.loaded_names else c.temp("entered")
+
             if isinstance(target, ast.Name):
                 prefix = self._assign_name(target.id, parameter)
+
             else:
                 prefix = ", ".join(self._unpack(target, parameter, indent + 8))
 
@@ -590,15 +668,19 @@ class StatementCompiler:
             self._with(rest, body, indent + 4)
             if rest else self.block(body, indent + 4)
         )
+
         callback_body = (
             f"({prefix}, {rest_body})" if prefix is not None else rest_body
         )
-        callback_indent = " " * (indent + 4)
+
         closing_indent = " " * indent
+        callback_indent = " " * (indent + 4)
+
         return (
-            f"{helper}({manager})(\n"
-            + callback_indent + f"lambda {parameter}: {callback_body}\n"
-            + closing_indent + ")"
+            f"{helper}({manager})(\n{callback_indent}"
+            + f"lambda {parameter}: {callback_body}\n"
+            + closing_indent
+            + ")"
         )
 
     def _try(self, node: ast.Try, indent: int) -> str:
@@ -618,10 +700,8 @@ class StatementCompiler:
             helper = c.helper("Except")
 
             handler_line = c.source_line(handler)
-            try_line = c.source_line(node)
 
             handler_comment = f"        #! {handler_line}\n" if handler_line else ""
-            try_comment = f"        #! {try_line}\n" if try_line else ""
 
             return (
                 f"{helper}(\n{handler_comment}"
@@ -680,8 +760,10 @@ class StatementCompiler:
                 tmp = c.temp("class_value")
                 entries.append(f"{tmp} := {value}")
 
-                for target in statement.targets:
-                    entries.append(f"{namespace}.__setitem__({target.id!r}, {tmp})")
+                entries.extend(
+                    f"{namespace}.__setitem__({target.id!r}, {tmp})"
+                    for target in statement.targets
+                )
 
             elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
                 if statement.value is not None:
