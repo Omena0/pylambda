@@ -28,7 +28,9 @@ class StatementCompiler:
 
         for statement in statements:
             expression = self.statement(statement, indent)
-            if expression:
+            if isinstance(expression, list):
+                expressions.extend(expression)
+            elif expression:
                 expressions.append(expression)
 
         self.compiler.boxed = previous_boxed
@@ -98,7 +100,7 @@ class StatementCompiler:
                     f"{obj}.__setitem__({key}, {value})"]
         raise self.compiler.error(target, f"unsupported assignment target: {type(target).__name__}")
 
-    def statement(self, node: ast.stmt, indent: int) -> str:
+    def statement(self, node: ast.stmt, indent: int) -> str | list[str]:
         c = self.compiler
         if isinstance(node, ast.Expr):
             return render_expr(node.value, c.boxed, indent)
@@ -313,7 +315,7 @@ class StatementCompiler:
                 parts.append(self._assign_name(name, import_expr))
             if len(parts) == 1:
                 return parts[0]
-            return "(" + ", ".join(parts) + ")"
+            return parts
 
         if isinstance(node, ast.ImportFrom):
             if node.module == "__future__":
@@ -334,7 +336,7 @@ class StatementCompiler:
                 parts.append(self._assign_name(name, imported))
             if len(parts) == 1:
                 return parts[0]
-            return "(" + ", ".join(parts) + ")"
+            return parts
 
         if isinstance(node, ast.ClassDef):
             return self._class(node, indent)

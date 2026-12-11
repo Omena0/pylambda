@@ -1,11 +1,13 @@
 from compiler import Compiler
 
-source = "import math\nfrom math import sqrt\n"
+source = "import math, sys\nfrom math import sqrt, floor\n"
 output = Compiler("format.py").compile(source)
 
 assert "#!" not in output
 assert "math := __import__('math')" in output
-assert "sqrt := getattr(__import__('math', fromlist=['sqrt']), 'sqrt')" in output
+assert "sqrt := getattr(__import__('math', fromlist=['sqrt', 'floor']), 'sqrt')" in output
+assert "floor := getattr(__import__('math', fromlist=['sqrt', 'floor']), 'floor')" in output
+assert "sys := __import__('sys')" in output
 assert "__pl_module_" not in output
 assert "\n        (" not in output
 
