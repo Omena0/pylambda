@@ -826,8 +826,13 @@ class StatementCompiler:
                     f"(lambda {parameter}: ({handler_body}, True)[-1])({error_name})"
                 )
                 dispatch = (
-                    f"({handler_call} if isinstance({error_name}, {exception}) "
-                    f"else {dispatch})"
+                    "(\n"
+                    + " " * (indent + 12) + handler_call + "\n"
+                    + " " * (indent + 8) + f"if isinstance({error_name}, {exception})\n"
+                    + " " * (indent + 8) + "else\n"
+                    + " " * (indent + 12)
+                    + dispatch.replace("\n", "\n" + " " * (indent + 12)) + "\n"
+                    + " " * (indent + 8) + ")"
                 )
 
             # Return/break/continue are implementation signals, not Python
@@ -846,13 +851,27 @@ class StatementCompiler:
             if signals:
                 signal_tuple = "(" + ", ".join(signals) + ("," if len(signals) == 1 else "") + ")"
                 dispatch = (
-                    f"((_ for _ in ()).throw({error_name}) "
-                    f"if isinstance({error_name}, {signal_tuple}) else {dispatch})"
+                    "(\n"
+                    + " " * (indent + 12)
+                    + f"(_ for _ in ()).throw({error_name})\n"
+                    + " " * (indent + 8)
+                    + f"if isinstance({error_name}, {signal_tuple})\n"
+                    + " " * (indent + 8) + "else\n"
+                    + " " * (indent + 12)
+                    + dispatch.replace("\n", "\n" + " " * (indent + 12)) + "\n"
+                    + " " * (indent + 8) + ")"
                 )
 
             protected_call = (
-                f"{except_helper}(lambda {error_name}: {dispatch}, BaseException)"
-                f"({protected_call})"
+                f"{except_helper}(\n"
+                + " " * (indent + 8) + f"lambda {error_name}: (\n"
+                + " " * (indent + 12)
+                + dispatch.replace("\n", "\n" + " " * (indent + 12)) + "\n"
+                + " " * (indent + 8) + "),\n"
+                + " " * (indent + 8) + "BaseException\n"
+                + " " * (indent + 4) + ")(\n"
+                + " " * (indent + 8) + protected_call + "\n"
+                + " " * (indent + 4) + ")"
             )
 
         otherwise_block = self.block(node.orelse, indent + 8) if node.orelse else None
