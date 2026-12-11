@@ -22,19 +22,18 @@ The minify option strips comments and compresses the expression using Python's
 AST unparser. Obfuscate implies minify and renames compiler-generated
 helper/temporary identifiers; it deliberately leaves user identifiers intact.
 
-Generated files import only the helpers they use from compiler.runtime. Install
-PyLambda in the environment where the generated file will run.
+Generated files contain inline lambda-based runtime expressions for only the
+features they use. They do not import a PyLambda runtime module.
 
 ## Compiler layout
 
-All compiler implementation and runtime code lives in the single compiler/
-package:
+All compiler implementation lives in the single compiler/ package:
 
 - core.py coordinates parsing, validation, feature tracking, and outer-tuple layout.
 - statements.py lowers statement nodes directly into expressions.
 - expressions.py handles expression rendering and boxed-name loads.
 - analysis.py performs callback-scope and conservative type analysis.
-- runtime.py contains non-local control-flow and context helpers.
+- core.py also renders the inline runtime expressions, following the POCs in pocs/.
 - cli.py implements the command line interface.
 
 The small top-level pylambda.py file only delegates python -m pylambda to

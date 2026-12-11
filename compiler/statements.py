@@ -19,6 +19,8 @@ class StatementCompiler:
 
         previous_boxed = self.compiler.boxed
 
+        # Only names crossing callback boundaries need mutable cells. Other
+        # locals can stay as direct walrus assignments.
         current_boxed = boxed_names(statements, arguments)
         current_boxed.difference_update(self.compiler.global_names | self.compiler.nonlocal_names)
 
@@ -98,7 +100,14 @@ class StatementCompiler:
 
         if isinstance(target, (ast.Tuple, ast.List)):
             temp = self.compiler.temp("unpack")
-            star_index = next((i for i, item in enumerate(target.elts) if isinstance(item, ast.Starred)), -1)
+            star_index = next(
+                (
+                    index
+                    for index, item in enumerate(target.elts)
+                    if isinstance(item, ast.Starred)
+                ),
+                -1,
+            )
 
             unpack = self.compiler.helper("Unpack")
             result = [f"{temp} := {unpack}({value}, {len(target.elts)}, {star_index})"]
@@ -140,6 +149,7 @@ class StatementCompiler:
             return render_expr(node.value, c.boxed, indent)
 
         if isinstance(node, ast.Assign):
+            # Keep ordinary name assignments as a single readable expression.
             value = render_expr(node.value, c.boxed, indent)
 
             for target in node.targets:
@@ -158,17 +168,19 @@ class StatementCompiler:
             if len(node.targets) == 1:
                 target = node.targets[0]
 
-                if (isinstance(target, ast.Attribute)
-                      and isinstance(target.value, ast.Name)
-                      and isinstance(node.value, (ast.Name, ast.Constant))
-                    ):
+                if (
+                    isinstance(target, ast.Attribute)
+                    and isinstance(target.value, ast.Name)
+                    and isinstance(node.value, (ast.Name, ast.Constant))
+                ):
                     return f"setattr({target.value.id}, {target.attr!r}, {value})"
 
-                if (isinstance(target, ast.Subscript)
-                      and isinstance(target.value, ast.Name)
-                      and isinstance(target.slice, (ast.Name, ast.Constant))
-                      and isinstance(node.value, (ast.Name, ast.Constant))
-                    ):
+                if (
+                    isinstance(target, ast.Subscript)
+                    and isinstance(target.value, ast.Name)
+                    and isinstance(target.slice, (ast.Name, ast.Constant))
+                    and isinstance(node.value, (ast.Name, ast.Constant))
+                ):
                     key = render_expr(target.slice, c.boxed, indent)
                     return f"{target.value.id}.__setitem__({key}, {value})"
 
@@ -216,8 +228,11 @@ class StatementCompiler:
             return "(" + ", ".join(parts) + ")"
 
         if isinstance(node, ast.AnnAssign):
-            annotation = (repr(ast.unparse(node.annotation)) if c.future_annotations
-                          else ast.unparse(node.annotation))
+            annotation = (
+                repr(ast.unparse(node.annotation))
+                if c.future_annotations
+                else ast.unparse(node.annotation)
+            )
 
             if node.value is None:
                 if node.simple and isinstance(node.target, ast.Name):
@@ -232,7 +247,11 @@ class StatementCompiler:
             inferred = c.types.infer(node.value)
 
             if not c.types.annotation_matches(inferred, node.annotation):
-                raise c.error(node, f"incompatible assignment: inferred {c.type_name(inferred)}, expected {annotation}")
+                raise c.error(
+                    node,
+                    f"incompatible assignment: inferred {c.type_name(inferred)}, "
+                    f"expected {annotation}",
+                )
 
             if isinstance(node.target, ast.Name):
                 c.types.annotations[node.target.id] = node.annotation
@@ -262,7 +281,11 @@ class StatementCompiler:
                 name = node.target.id
                 current = f"{name}[0]" if name in c.boxed else name
 
-                value_ast = ast.BinOp(left=ast.Name(id=name, ctx=ast.Load()), op=node.op, right=node.value)
+                value_ast = ast.BinOp(
+                    left=ast.Name(id=name, ctx=ast.Load()),
+                    op=node.op,
+                    right=node.value,
+                )
                 inferred = c.types.infer(value_ast)
 
                 try:
@@ -304,6 +327,8 @@ class StatementCompiler:
             helper = c.helper("For")
             iterable = render_expr(node.iter, c.boxed, indent)
 
+            # Loop targets that are local to the callback become the callback
+            # parameter itself; this avoids synthetic item variables.
             if isinstance(node.target, ast.Name) and node.target.id not in c.boxed:
                 param = node.target.id
                 callback_body = self.block(node.body, indent + 8)
@@ -370,7 +395,11 @@ class StatementCompiler:
         if isinstance(node, ast.Raise):
             helper = c.helper("Raise")
             if node.exc is None:
-                raise c.error(node, "bare raise is only supported inside an exception handler in a future release")
+                raise c.error(
+                    node,
+                    "bare raise is only supported inside an exception handler "
+                    "in a future release",
+                )
             exc = render_expr(node.exc, c.boxed, indent)
             cause = render_expr(node.cause, c.boxed, indent) if node.cause else "None"
             return f"{helper}({exc}, {cause})"
@@ -647,10 +676,14 @@ class StatementCompiler:
         manager = render_expr(item.context_expr, c.boxed, indent)
         target = item.optional_vars
 
+        # A context manager's entered value is ignored unless the source uses
+        # an "as" target. Bind the callback argument as "_" in the common case.
         if target is None:
             parameter = "_" if "_" not in c.loaded_names else c.temp("entered")
             prefix = None
 
+        # Reuse a simple source target as the lambda parameter. Only create a
+        # separate binding when scope analysis says the target must escape.
         elif isinstance(target, ast.Name) and target.id not in c.boxed:
             parameter = target.id
             prefix = None
@@ -684,49 +717,106 @@ class StatementCompiler:
 
     def _try(self, node: ast.Try, indent: int) -> str:
         c = self.compiler
-        body = f"lambda: {self.block(node.body, indent + 8, tuple_result=False)}"
+        except_helper = c.helper("Except") if node.handlers else None
 
-        # Keep a simple single-handler try/except close to the source syntax.
+        # A normal typed except is just the POC ContextDecorator applied to a
+        # body lambda. This is both readable and avoids needless state cells.
         if len(node.handlers) == 1 and not node.orelse and not node.finalbody:
             handler = node.handlers[0]
-
-            exception = "BaseException" if handler.type is None else render_expr(handler.type, c.boxed, indent)
-            parameter = handler.name or (
-                "exc" if "exc" not in c._reserved else c.temp("exception")
+            is_bare_or_base = (
+                handler.type is None
+                or isinstance(handler.type, ast.Name) and handler.type.id == "BaseException"
             )
 
-            handler_body = f"lambda {parameter}: {self.block(handler.body, indent + 8)}"
-            helper = c.helper("Except")
+            if not is_bare_or_base:
+                exception = render_expr(handler.type, c.boxed, indent)
+                parameter = handler.name or (
+                    "exc" if "exc" not in c._reserved else c.temp("exception")
+                )
+                handler_body = self.block(handler.body, indent + 8)
+                body = self.block(node.body, indent + 8, tuple_result=False)
 
-            handler_line = c.source_line(handler)
+                return (
+                    f"{except_helper}(\n"
+                    + " " * (indent + 8) + f"lambda {parameter}: {handler_body}, {exception}\n"
+                    + " " * (indent + 4) + ")(\n"
+                    + " " * (indent + 8) + f"lambda: {body}\n"
+                    + " " * (indent + 4) + ")()"
+                )
 
-            handler_comment = f"        #! {handler_line}\n" if handler_line else ""
+        body = self.block(node.body, indent + 8, tuple_result=False)
 
-            return (
-                f"{helper}(\n"
-                + " " * (indent + 8) + f"{handler_body}, {exception}\n"
-                + " " * (indent + 4) + ")(\n"
-                + " " * (indent + 8) + f"{body}\n"
-                + " " * (indent + 4) + ")()"
+        # Except executes the handler from ContextDecorator.__exit__, outside
+        # the protected callback. This prevents a handler's own exceptions
+        # from matching another handler belonging to the same try statement.
+        result_name = c.temp("try_succeeded")
+        protected_body = f"({body}, {result_name}.__setitem__(0, True))[-1]"
+        protected_call = f"lambda: {protected_body}"
+
+        if node.handlers:
+            error_name = c.temp("exception")
+            dispatch = f"(_ for _ in ()).throw({error_name})"
+
+            for handler in reversed(node.handlers):
+                exception = (
+                    "BaseException"
+                    if handler.type is None
+                    else render_expr(handler.type, c.boxed, indent)
+                )
+                parameter = handler.name or c.temp("exception")
+                handler_body = self.block(handler.body, indent + 8)
+                handler_call = (
+                    f"(lambda {parameter}: ({handler_body}, True)[-1])({error_name})"
+                )
+                dispatch = (
+                    f"({handler_call} if isinstance({error_name}, {exception}) "
+                    f"else {dispatch})"
+                )
+
+            # Return/break/continue are implementation signals, not Python
+            # exceptions. Even except BaseException must let them propagate.
+            signals = []
+
+            if "Return" in c.used or "Function" in c.used:
+                signals.append(c.runtime_name("_Return"))
+
+            if "Break" in c.used or "For" in c.used or "While" in c.used:
+                signals.append(c.runtime_name("_Break"))
+
+            if "Continue" in c.used or "For" in c.used:
+                signals.append(c.runtime_name("_Continue"))
+
+            if signals:
+                signal_tuple = "(" + ", ".join(signals) + ("," if len(signals) == 1 else "") + ")"
+                dispatch = (
+                    f"((_ for _ in ()).throw({error_name}) "
+                    f"if isinstance({error_name}, {signal_tuple}) else {dispatch})"
+                )
+
+            protected_call = (
+                f"{except_helper}(lambda {error_name}: {dispatch}, BaseException)"
+                f"({protected_call})"
             )
 
-        helper = c.helper("Try")
-        handlers: list[str] = []
-
-        for handler in node.handlers:
-            exception = "BaseException" if handler.type is None else render_expr(handler.type, c.boxed, indent)
-            parameter = handler.name or c.temp("exception")
-
-            handler_body = self.block(handler.body, indent + 8)
-            handlers.append(f"({exception}, lambda {parameter}: {handler_body})")
-
-        otherwise = f"lambda: {self.block(node.orelse, indent + 8)}" if node.orelse else "None"
-        final = f"lambda: {self.block(node.finalbody, indent + 8)}" if node.finalbody else "None"
-
-        handler_tuple = (
-            "(" + ", ".join(handlers) + ("," if len(handlers) == 1 else "") + ")"
+        otherwise_block = self.block(node.orelse, indent + 8) if node.orelse else None
+        otherwise = (
+            f"({otherwise_block} if {result_name}[0] else None)"
+            if otherwise_block is not None else "None"
         )
-        return f"{helper}({body}, {handler_tuple}, {otherwise}, {final})"
+        result = f"({result_name} := [False], {protected_call}(), {otherwise})"
+
+        if node.finalbody:
+            c.helper("With")
+            final_body = self.block(node.finalbody, indent + 8)
+            finalizer = (
+                "type('Finally', (), {"
+                "'__enter__': lambda self: None, "
+                f"'__exit__': lambda self, typ, exc, tb: ({final_body}, False)[1]"
+                "})()"
+            )
+            result = f"{c.helper('With')}({finalizer})(lambda _: {result})"
+
+        return result
 
     def _class(self, node: ast.ClassDef, indent: int) -> str:
         c = self.compiler
@@ -736,7 +826,10 @@ class StatementCompiler:
             raise c.error(node, "generic class definitions are not supported yet")
 
         if node.keywords:
-            raise c.error(node, "class keyword arguments (including metaclass=) are not supported yet")
+            raise c.error(
+                node,
+                "class keyword arguments (including metaclass=) are not supported yet",
+            )
 
         namespace = c.temp("namespace")
         bases = ", ".join(render_expr(base, c.boxed, indent) for base in node.bases)
@@ -753,7 +846,10 @@ class StatementCompiler:
                 value = self._function(statement, indent + 8, bind=False)
                 entries.append(f"{namespace}.__setitem__({statement.name!r}, {value})")
 
-            elif isinstance(statement, ast.Assign) and all(isinstance(t, ast.Name) for t in statement.targets):
+            elif (
+                isinstance(statement, ast.Assign)
+                and all(isinstance(target, ast.Name) for target in statement.targets)
+            ):
                 value = render_expr(statement.value, c.boxed, indent)
 
                 tmp = c.temp("class_value")
@@ -771,7 +867,11 @@ class StatementCompiler:
                 annotation = repr(ast.unparse(statement.annotation)) if c.future_annotations else ast.unparse(statement.annotation)
                 entries.append(f"{namespace}.setdefault('__annotations__', {{}}).__setitem__({statement.target.id!r}, {annotation})")
 
-            elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str):
+            elif (
+                isinstance(statement, ast.Expr)
+                and isinstance(statement.value, ast.Constant)
+                and isinstance(statement.value.value, str)
+            ):
                 entries.append(f"{namespace}.__setitem__('__doc__', {statement.value.value!r})")
 
             elif isinstance(statement, ast.Pass):
@@ -780,7 +880,17 @@ class StatementCompiler:
             else:
                 raise c.error(statement, "class bodies currently support methods and simple assignments")
 
-        body = "(" + ", ".join(entries + [namespace]) + ")[-1]"
+        # The namespace is the final tuple element passed to type(). This
+        # remains a real tuple even when an empty class has no other entries.
+        class_expressions = entries + [namespace]
+        class_tuple = ", ".join(class_expressions)
+
+        # An empty class has only its namespace expression. Keep the comma so
+        # Python evaluates a one-element tuple, not the namespace dictionary.
+        if len(class_expressions) == 1:
+            class_tuple += ","
+
+        body = f"({class_tuple})[-1]"
         expression = f"{helper}({node.name!r}, ({bases}), (lambda {namespace}: {body})({{}}))"
 
         if node.decorator_list:

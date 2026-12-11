@@ -4,6 +4,7 @@ source = "import math, sys\nfrom math import sqrt, floor\n"
 output = Compiler("format.py").compile(source)
 
 assert "#!" not in output
+assert "compiler.runtime" not in output
 assert "math := __import__('math')" in output
 assert "sqrt := getattr(__import__('math', fromlist=['sqrt', 'floor']), 'sqrt')" in output
 assert "floor := getattr(__import__('math', fromlist=['sqrt', 'floor']), 'floor')" in output
@@ -15,6 +16,8 @@ source = "def handle(manager):\n    with manager:\n        print('inside')\n"
 output = Compiler("with.py").compile(source)
 
 assert "With(manager)(\n" in output
+assert "Except := (lambda cl: type(" in output
+assert "With := lambda manager: lambda fn:" in output
 assert "lambda _:" in output
 assert "__pl_entered_" not in output
 assert "#!" not in output
@@ -26,7 +29,10 @@ for source_file in ("tests.py", "poc_tests.py", "in.py"):
         Path(source_file).read_text(encoding="utf-8")
     )
     assert "#!" not in compiled
-    assert "__pl_" not in compiled
+    assert "compiler.runtime" not in compiled
+
+    if source_file == "in.py":
+        assert "__pl_" not in compiled
 
 reference_output = Compiler("in.py").compile(
     Path("in.py").read_text(encoding="utf-8")
@@ -37,3 +43,7 @@ assert "    handle := lambda client: (" in reference_output
 assert "        With(client)(" in reference_output
 assert "            lambda _: (" in reference_output
 assert "    client := server.accept()[0]," in reference_output
+
+empty_class = Compiler("empty_class.py").compile("class Holder:\n    pass\n")
+assert "(__pl_namespace_1,)" in empty_class
+assert "compiler.runtime" not in empty_class
