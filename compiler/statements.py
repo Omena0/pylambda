@@ -54,7 +54,7 @@ class StatementCompiler:
             if tuple_result:
                 return f"({expressions[0]},)"
 
-            return "(\n" + pad + expressions[0] + "\n" + " " * indent + ")"
+            return expressions[0]
 
         return "(\n" + ",\n".join(pad + line for line in expressions) + ",\n" + " " * indent + ")"
 
@@ -324,8 +324,12 @@ class StatementCompiler:
         if isinstance(node, ast.If):
             test = render_expr(node.test, c.boxed, indent)
 
-            yes = self.block(node.body, indent + 4)
-            no = self.block(node.orelse, indent + 4) if node.orelse else "()"
+            # A single branch expression does not need a one-item tuple.
+            yes = self.block(node.body, indent + 4, tuple_result=False)
+            no = (
+                self.block(node.orelse, indent + 4, tuple_result=False)
+                if node.orelse else "None"
+            )
 
             return f"({yes} if {test} else {no})"
 
